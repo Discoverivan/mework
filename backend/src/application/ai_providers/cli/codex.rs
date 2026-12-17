@@ -212,6 +212,10 @@ pub fn inspect_codex_cli() -> AiProviderDto {
         return AiProviderDto {
             id: AiProviderId::CodexCli,
             instance_id: None,
+            max_concurrent_requests: crate::application::ai::provider_limit(
+                AiProviderId::CodexCli,
+                None,
+            ),
             name: "Codex CLI".to_owned(),
             status: AiProviderStatus::NotFound,
             available: false,
@@ -243,6 +247,10 @@ pub fn inspect_codex_cli() -> AiProviderDto {
         return AiProviderDto {
             id: AiProviderId::CodexCli,
             instance_id: None,
+            max_concurrent_requests: crate::application::ai::provider_limit(
+                AiProviderId::CodexCli,
+                None,
+            ),
             name: "Codex CLI".to_owned(),
             status: AiProviderStatus::Unavailable,
             available: false,
@@ -271,6 +279,10 @@ pub fn inspect_codex_cli() -> AiProviderDto {
         return AiProviderDto {
             id: AiProviderId::CodexCli,
             instance_id: None,
+            max_concurrent_requests: crate::application::ai::provider_limit(
+                AiProviderId::CodexCli,
+                None,
+            ),
             name: "Codex CLI".to_owned(),
             status: AiProviderStatus::Connected,
             available: true,
@@ -286,6 +298,10 @@ pub fn inspect_codex_cli() -> AiProviderDto {
     AiProviderDto {
         id: AiProviderId::CodexCli,
         instance_id: None,
+        max_concurrent_requests: crate::application::ai::provider_limit(
+            AiProviderId::CodexCli,
+            None,
+        ),
         name: "Codex CLI".to_owned(),
         status: AiProviderStatus::NotAuthenticated,
         available: false,
@@ -570,6 +586,10 @@ fn unavailable_provider(path: PathBuf, models: Vec<String>, message: &str) -> Ai
     AiProviderDto {
         id: AiProviderId::CodexCli,
         instance_id: None,
+        max_concurrent_requests: crate::application::ai::provider_limit(
+            AiProviderId::CodexCli,
+            None,
+        ),
         name: "Codex CLI".to_owned(),
         status: AiProviderStatus::Unavailable,
         available: false,

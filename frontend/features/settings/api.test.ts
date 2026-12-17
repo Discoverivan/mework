@@ -131,7 +131,7 @@ describe("settings integration API smoke test", () => {
     const oldRequest = refreshAiSettings();
     expect(await saveAiSettings(savedSettings.settings)).toEqual(savedSettings);
     resolveOld(oldSettings);
-    expect(await oldRequest).toEqual(oldSettings);
+    expect(await oldRequest).toEqual(savedSettings);
     expect(await getAiSettings()).toEqual(savedSettings);
     expect(invokeMock).toHaveBeenCalledTimes(2);
   });

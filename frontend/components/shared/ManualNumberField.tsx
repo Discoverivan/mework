@@ -21,12 +21,13 @@ interface ManualNumberFieldProps {
   minVisibleDigits?: number;
   size?: "default" | "compact";
   disabled?: boolean;
+  commitOnBlur?: boolean;
   errors: { required: string; number: string; range: string; whole?: string };
   onChange: (value: number) => void;
   onValidityChange?: (valid: boolean) => void;
 }
 
-export function ManualNumberField({ id, label, labelledBy, description, value, min, max, scale = 1, allowDecimals = false, minVisibleDigits, size = "default", disabled = false, errors, onChange, onValidityChange }: ManualNumberFieldProps) {
+export function ManualNumberField({ id, label, labelledBy, description, value, min, max, scale = 1, allowDecimals = false, minVisibleDigits, size = "default", disabled = false, commitOnBlur = false, errors, onChange, onValidityChange }: ManualNumberFieldProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showError, setShowError] = useState(false);
@@ -81,10 +82,20 @@ export function ManualNumberField({ id, label, labelledBy, description, value, m
         onChange={(event) => {
           const raw = event.currentTarget.value;
           setDraft(raw);
-          if (!validate(raw, true)) onChange(Number(raw.trim().replace(",", ".")));
+          if (!validate(raw, true) && !commitOnBlur) onChange(Number(raw.trim().replace(",", ".")));
+        }}
+        onKeyDown={(event) => {
+          if (commitOnBlur && event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
         }}
         onBlur={(event) => {
-          if (!validate(event.currentTarget.value, false)) setDraft(null);
+          const raw = event.currentTarget.value;
+          if (validate(raw, false)) return;
+          const next = Number(raw.trim().replace(",", "."));
+          if (commitOnBlur && draft !== null) onChange(next);
+          if (!commitOnBlur || value === next) setDraft(null);
         }}
       /></PopoverAnchor>
       <PopoverContent role="alert" side="bottom" align="start" sideOffset={6} collisionPadding={8}

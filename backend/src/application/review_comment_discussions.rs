@@ -442,6 +442,7 @@ mod tests {
             }).to_string()}}]}))
         }).expect(1).mount(&server).await;
         let runtime = ai::OpenAiCompatibleRuntimeConfig {
+            instance_id: uuid::Uuid::now_v7().to_string(),
             base_url: format!("{}/v1", server.uri()),
             token: String::new(),
             allow_insecure_tls: false,

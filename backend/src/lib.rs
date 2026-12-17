@@ -109,6 +109,8 @@ pub fn run() {
                 })
                 .map_err(std::io::Error::other)?;
             }
+            tauri::async_runtime::block_on(crate::application::ai::initialize_request_queue(&pool))
+                .map_err(std::io::Error::other)?;
             tauri::async_runtime::block_on(
                 crate::application::developer_review::initialize_review_state(&pool),
             )
@@ -502,6 +504,7 @@ pub fn run() {
             commands::ai::ai_review_fix_examples_save,
             commands::ai::agent_cli_diagnostics,
             commands::ai::ai_settings_save,
+            commands::ai::save_ai_provider_concurrency,
             commands::ai::ai_action_settings_save,
             commands::ai::ai_openai_compatible_save,
             commands::ai::ai_provider_add,
