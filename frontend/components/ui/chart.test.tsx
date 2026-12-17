@@ -4,8 +4,8 @@ import { expect, it, vi } from "vitest";
 import { ChartContainer, ChartLegendContent, ChartTooltipContent } from "./chart";
 
 it("renders tooltip values and legend labels from Recharts content payloads", () => {
-  const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
-    .mockReturnValue(new DOMRect(0, 0, 640, 320));
+  const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(640);
+  const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(320);
 
   try {
     render(
@@ -31,6 +31,7 @@ it("renders tooltip values and legend labels from Recharts content payloads", ()
     expect(screen.getByText("42")).toBeInTheDocument();
     expect(screen.getAllByText("Example tokens")).toHaveLength(2);
   } finally {
-    measure.mockRestore();
+    width.mockRestore();
+    height.mockRestore();
   }
 });
