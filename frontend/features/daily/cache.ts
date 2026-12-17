@@ -5,13 +5,58 @@ import { loadDailyMyTasks, loadDailySprintStats, loadDailyTeamWorkspace } from "
 import { APP_EVENT, subscribeAppEvent } from "@/app/app-events";
 import { readUpdatedTeamMembers } from "../planning/team-members-state";
 
-const key = (projectId: string, sprintId: string) => `${projectId}:${sprintId}`;
-const myTasksCache = new Map<string, DailyMyTasksDto>();
-const teamCache = new Map<string, DailyTeamWorkspaceDto>();
+const key = (projectId: string, sprintId = "") => `${projectId}:${sprintId}`;
+
+function createWorkspaceCache<T extends DailyMyTasksDto | DailyTeamWorkspaceDto>(
+  fetchWorkspace: (projectId: string, sprintId?: string) => Promise<T>,
+  prepare: (workspace: T, projectId: string) => T = (workspace) => workspace,
+) {
+  const entries = new Map<string, T>();
+  const requests = new Map<string, Promise<T>>();
+
+  function load(projectId: string, sprintId?: string, force = false): Promise<T> {
+    const cacheKey = key(projectId, sprintId);
+    const cached = entries.get(cacheKey);
+    if (!force && cached) return Promise.resolve(cached);
+
+    return dedupe(requests, cacheKey, async () => {
+      const loaded = await fetchWorkspace(projectId, sprintId);
+      const workspace = prepare(loaded, projectId);
+      // A request for the current sprint also serves its explicit sprint ID.
+      entries.set(key(projectId, workspace.selectedSprintId), workspace);
+      entries.set(cacheKey, workspace);
+      return workspace;
+    });
+  }
+
+  function updateTask(workspace: DailyWorkspace, task: DailySubtask) {
+    for (const [cacheKey, cached] of entries) {
+      if (cached.managedProjectId !== workspace.managedProjectId || cached.selectedSprintId !== workspace.selectedSprintId) continue;
+      const subtasks = cached.subtasks.map((item) => item.key === task.key ? task : item);
+      entries.set(cacheKey, { ...cached, subtasks });
+    }
+  }
+
+  return {
+    entries,
+    load,
+    read: (projectId: string, sprintId?: string) => entries.get(key(projectId, sprintId)),
+    updateTask,
+    clear() {
+      entries.clear();
+      requests.clear();
+    },
+  };
+}
+
+const myTasksCache = createWorkspaceCache(loadDailyMyTasks);
+const teamCache = createWorkspaceCache(loadDailyTeamWorkspace, (workspace, projectId) => {
+  const members = readUpdatedTeamMembers(projectId);
+  return members ? { ...workspace, members } : workspace;
+});
+
 const statsCache = new Map<string, DailySprintStatsDto>();
 const statsProgressCache = new Map<string, DailySprintStatsProgressEvent>();
-const myRequests = new Map<string, Promise<DailyMyTasksDto>>();
-const teamRequests = new Map<string, Promise<DailyTeamWorkspaceDto>>();
 const statsRequests = new Map<string, Promise<DailySprintStatsDto>>();
 const statsRequestIds = new Map<string, string>();
 let managedProjectsCache: ManagedProject[] | undefined;
@@ -19,8 +64,8 @@ let projectsRequest: Promise<ManagedProject[]> | undefined;
 let prefetchRequest: Promise<void> | undefined;
 
 subscribeAppEvent(APP_EVENT.teamMembersChanged, ({ managedProjectId, members }) => {
-  for (const [cacheKey, workspace] of teamCache) {
-    if (workspace.managedProjectId === managedProjectId) teamCache.set(cacheKey, { ...workspace, members });
+  for (const [cacheKey, workspace] of teamCache.entries) {
+    if (workspace.managedProjectId === managedProjectId) teamCache.entries.set(cacheKey, { ...workspace, members });
   }
 });
 subscribeAppEvent(APP_EVENT.dailySprintStatsProgress, (progress) => {
@@ -47,29 +92,10 @@ function dedupe<T>(requests: Map<string, Promise<T>>, cacheKey: string, run: () 
   return request;
 }
 
-export function loadMyTasks(projectId: string, sprintId?: string, force = false): Promise<DailyMyTasksDto> {
-  const cacheKey = key(projectId, sprintId ?? "");
-  if (!force && myTasksCache.has(cacheKey)) return Promise.resolve(myTasksCache.get(cacheKey)!);
-  return dedupe(myRequests, cacheKey, async () => {
-    const loaded = await loadDailyMyTasks(projectId, sprintId);
-    myTasksCache.set(key(projectId, loaded.selectedSprintId), loaded);
-    myTasksCache.set(cacheKey, loaded);
-    return loaded;
-  });
-}
-
-export function loadTeamWorkspace(projectId: string, sprintId?: string, force = false): Promise<DailyTeamWorkspaceDto> {
-  const cacheKey = key(projectId, sprintId ?? "");
-  if (!force && teamCache.has(cacheKey)) return Promise.resolve(teamCache.get(cacheKey)!);
-  return dedupe(teamRequests, cacheKey, async () => {
-    const loaded = await loadDailyTeamWorkspace(projectId, sprintId);
-    const members = readUpdatedTeamMembers(projectId);
-    const workspace = members ? { ...loaded, members } : loaded;
-    teamCache.set(key(projectId, workspace.selectedSprintId), workspace);
-    teamCache.set(cacheKey, workspace);
-    return workspace;
-  });
-}
+export const loadMyTasks = myTasksCache.load;
+export const loadTeamWorkspace = teamCache.load;
+export const readMyTasksCache = myTasksCache.read;
+export const readTeamWorkspaceCache = teamCache.read;
 
 export function loadSprintStats(projectId: string, sprintId: string, force = false): Promise<DailySprintStatsDto> {
   const cacheKey = key(projectId, sprintId);
@@ -85,14 +111,8 @@ export function loadSprintStats(projectId: string, sprintId: string, force = fal
   });
 }
 
-export function readMyTasksCache(projectId: string, sprintId?: string): DailyMyTasksDto | undefined {
-  return myTasksCache.get(key(projectId, sprintId ?? ""));
-}
-export function readTeamWorkspaceCache(projectId: string, sprintId?: string): DailyTeamWorkspaceDto | undefined {
-  return teamCache.get(key(projectId, sprintId ?? ""));
-}
 export function writeTeamWorkspaceCache(workspace: DailyTeamWorkspaceDto): void {
-  teamCache.set(key(workspace.managedProjectId, workspace.selectedSprintId), workspace);
+  teamCache.entries.set(key(workspace.managedProjectId, workspace.selectedSprintId), workspace);
 }
 export function readSprintStatsCache(projectId: string, sprintId: string): DailySprintStatsDto | undefined {
   return statsCache.get(key(projectId, sprintId));
@@ -117,18 +137,12 @@ export function writeManagedProjectsCache(projects: ManagedProject[]): void { ma
 
 // Update only loaded resources: My Tasks must never seed an incomplete team cache.
 export function updateDailyTaskCache(workspace: DailyWorkspace, task: DailySubtask): void {
-  for (const [cacheKey, cached] of myTasksCache) {
-    if (cached.managedProjectId !== workspace.managedProjectId || cached.selectedSprintId !== workspace.selectedSprintId) continue;
-    myTasksCache.set(cacheKey, { ...cached, subtasks: cached.subtasks.map((item) => item.key === task.key ? task : item) });
-  }
-  for (const [cacheKey, cached] of teamCache) {
-    if (cached.managedProjectId !== workspace.managedProjectId || cached.selectedSprintId !== workspace.selectedSprintId) continue;
-    teamCache.set(cacheKey, { ...cached, subtasks: cached.subtasks.map((item) => item.key === task.key ? task : item) });
-  }
+  myTasksCache.updateTask(workspace, task);
+  teamCache.updateTask(workspace, task);
 }
 
 export function clearDailyWorkspaceCacheForTests(): void {
   myTasksCache.clear(); teamCache.clear(); statsCache.clear(); statsProgressCache.clear();
-  myRequests.clear(); teamRequests.clear(); statsRequests.clear(); statsRequestIds.clear();
+  statsRequests.clear(); statsRequestIds.clear();
   managedProjectsCache = undefined; projectsRequest = undefined; prefetchRequest = undefined;
 }

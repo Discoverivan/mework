@@ -4,7 +4,7 @@ import type { DailyMyTasksDto, DailySprintStatsDto, DailyTeamWorkspaceDto } from
 import type { ManagedProject } from "@/shared/contracts/planning";
 import { listManagedProjects } from "../planning/api";
 import { loadDailyMyTasks, loadDailySprintStats, loadDailyTeamWorkspace } from "./api";
-import { clearDailyWorkspaceCacheForTests, prefetchDailyWorkspaces } from "./cache";
+import { clearDailyWorkspaceCacheForTests, loadMyTasks, prefetchDailyWorkspaces } from "./cache";
 import { DailyPage } from "./DailyPage";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { loadDailyIssueTransitions, transitionDailyIssue } from "./api";
@@ -91,6 +91,8 @@ describe("DailyPage data loading and actions", () => {
 
   it("prefetches only minimal My Tasks for the healthy Jira projects", async () => {
     await prefetchDailyWorkspaces([project.integrationId]);
+    expect(await loadMyTasks(project.id, myTasks.selectedSprintId)).toEqual(myTasks);
+    expect(myTasksMock).toHaveBeenCalledTimes(1);
     expect(myTasksMock).toHaveBeenCalledWith(project.id, undefined);
     expect(teamMock).not.toHaveBeenCalled();
     expect(statsMock).not.toHaveBeenCalled();
