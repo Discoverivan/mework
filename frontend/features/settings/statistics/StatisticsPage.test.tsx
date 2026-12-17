@@ -42,8 +42,10 @@ describe("StatisticsPage", () => {
   });
 
   it("shows provider/model token totals and reloads when the period changes", async () => {
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockReturnValue(new DOMRect(0, 0, 640, 320));
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(640);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(320);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(160);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(80);
     render(<StatisticsPage />);
 
     expect(await screen.findByRole("heading", { name: "Statistics" })).toBeInTheDocument();
