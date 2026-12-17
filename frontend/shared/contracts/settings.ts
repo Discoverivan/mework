@@ -66,6 +66,8 @@ export interface AiRetrySettings {
   actions: Record<AiActivity, number | null> & { reviewArbiter?: number | null };
 }
 
+export const DEFAULT_MAX_CONCURRENT_REQUESTS = 10;
+
 export interface AiSettings {
   provider: AiProviderId | null;
   providerInstanceId?: string | null;
@@ -92,6 +94,7 @@ export interface ReviewArbitrationSettings {
 export const DEFAULT_REVIEW_ARBITRATION: ReviewArbitrationSettings = { enabled: false, reviewCount: 3 };
 
 export interface AiProvider {
+  maxConcurrentRequests?: number;
   id: AiProviderId;
   instanceId?: string | null;
   name: string;

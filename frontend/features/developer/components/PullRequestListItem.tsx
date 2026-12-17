@@ -186,11 +186,26 @@ export function PullRequestListItem({
   const reviewRunning = reviewStarting || review?.status === "running";
   const reviewCompleted = review?.status === "completed" && review.result != null;
   const reviewFailed = review?.status === "failed";
-  const progressLabel = review?.progress?.phase === "waiting_quota"
+  const arbitration = review?.arbitrationProgress;
+  const quotaLabel = review?.progress?.phase === "waiting_quota"
     ? review.progress.retryAt
       ? t("pr.aiReviewWaitingQuotaUntil", { date: formatDisplayDateTime(review.progress.retryAt, locale, { hour12: false }) })
       : t("pr.aiReviewWaitingQuota")
-    : review?.progress?.phase === "queued" ? t("pr.aiReviewQueued") : t("pr.aiReviewInProgress");
+    : null;
+  const queued = review?.progress?.phase === "queued";
+  let progressLabel = quotaLabel ?? (queued ? t("pr.aiReviewQueued") : t("pr.aiReviewInProgress"));
+  if (arbitration) {
+    const count = t("pr.reviewersProgress", { completed: arbitration.completed, total: arbitration.total });
+    let stage = "";
+    if (quotaLabel && arbitration.stage !== "reviewing") {
+      stage = t("settings.ai.reviewArbiter");
+    } else if (queued) {
+      stage = t(arbitration.stage === "reviewing" ? "pr.reviewersQueued" : "pr.arbiterQueued");
+    } else if (arbitration.stage !== "reviewing") {
+      stage = t(arbitration.stage === "grouping" ? "pr.arbiterGrouping" : "pr.arbiterFinal");
+    }
+    progressLabel = stage ? `${count} · ${stage}` : count;
+  }
   let reviewLabel = t("pr.startAiReview");
   if (reviewRunning) {
     reviewLabel = t("pr.aiReviewRunning");
@@ -273,9 +288,12 @@ export function PullRequestListItem({
         </div>
         <div className="flex shrink-0 flex-col items-end gap-2">
           {reviewRunning ? (
-            <Badge variant="outline" className="h-7 gap-1.5 px-2.5 py-0 text-primary" role="status" aria-live="polite">
-              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-              {progressLabel}
+            <Badge variant="outline" className="min-h-7 max-w-72 gap-1.5 px-2.5 py-1 text-primary" role="status" aria-live="polite">
+              <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+              <span>
+                {progressLabel}
+                {arbitration && quotaLabel ? <span className="block">{quotaLabel}</span> : null}
+              </span>
             </Badge>
           ) : null}
           {!reviewRunning && reviewCompleted && review?.result ? <AiVerdictBadge verdict={review.result.verdict} review={review} /> : null}

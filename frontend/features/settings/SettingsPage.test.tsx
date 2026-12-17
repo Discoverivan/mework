@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { addAiCliProvider, addVoiceProvider, deleteAiProvider, deleteIntegration, getAiSettings, getCachedAiSettings, inspectAiCliProvider, listIntegrations, refreshAiProvider, refreshIntegrationHealth, saveAiActionSettings, saveIntegration, saveOpenAiCompatibleProvider } from "./api";
+import { addAiCliProvider, addVoiceProvider, deleteAiProvider, deleteIntegration, getAiSettings, getCachedAiSettings, inspectAiCliProvider, listIntegrations, refreshAiProvider, saveAiProviderConcurrency, refreshIntegrationHealth, saveAiActionSettings, saveIntegration, saveOpenAiCompatibleProvider } from "./api";
 import { getPromptSettings } from "./prompts/api";
 import { copyAiSection } from "./action-settings-drafts";
 import type { AiSettings, PromptSettings } from "@/shared/contracts/settings";
@@ -28,6 +28,7 @@ vi.mock("./api", () => ({
   getCachedAiSettings: vi.fn().mockReturnValue(null),
   listIntegrations: vi.fn(),
   refreshAiProvider: vi.fn(),
+  saveAiProviderConcurrency: vi.fn(),
   refreshIntegrationHealth: vi.fn(),
   saveAiActionSettings: vi.fn(),
   saveIntegration: vi.fn(),
@@ -286,6 +287,17 @@ describe("SettingsPage integrations smoke tests", () => {
     expect(saveAiActionSettingsMock).toHaveBeenCalledWith("default", expect.objectContaining({ voiceProviderInstanceId: "voice-example", microphoneDeviceId: "synthetic-device" }), null);
   });
 
+  it("saves the provider request limit on Enter", async () => {
+    render(<SettingsPage section="ai" />);
+    const row = await screen.findByRole("row", { name: "Codex CLI" });
+    const limit = within(row).getByRole("textbox", { name: /Concurrent requests/ });
+    expect(limit).toHaveValue("10");
+    limit.focus();
+    fireEvent.change(limit, { target: { value: "4" } });
+    fireEvent.keyDown(limit, { key: "Enter" });
+    await waitFor(() => expect(saveAiProviderConcurrency).toHaveBeenCalledWith(codexAiSettings.providers[0], 4));
+  });
+
   it("stages, cancels and saves a review section without saving neighboring drafts", async () => {
     const providers = [
       { id: "codex-cli" as const, name: "Codex CLI", status: "connected" as const, available: true, models: ["example-review-model"] },
@@ -339,7 +351,6 @@ describe("SettingsPage integrations smoke tests", () => {
     const outputTokens = within(defaultsRegion).getByRole("combobox", { name: "Output tokens" });
     const voiceProvider = within(defaultsRegion).getByRole("combobox", { name: "Voice provider" });
     expect(outputTokens.compareDocumentPosition(voiceProvider) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-    expect(voiceProvider.closest('[data-slot="control-field"]')).toHaveClass("basis-[calc(50%-0.5rem)]");
     const reviewHeader = screen.getByRole("heading", { name: "Pull request review" }).closest("header");
     expect(within(reviewHeader!).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent))
       .toEqual(["Advanced settings", "Cancel", "Save"]);
@@ -448,7 +459,7 @@ describe("SettingsPage integrations smoke tests", () => {
     getAiSettingsMock.mockImplementation(() => new Promise(() => {}));
     render(<SettingsPage />);
 
-    expect(screen.queryByRole("group", { name: "Codex CLI AI provider" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: "Codex CLI" })).not.toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Data integrations" })).toBeInTheDocument();
     expect(screen.queryByText("Loading integrations…")).not.toBeInTheDocument();
   });
@@ -679,11 +690,11 @@ describe("SettingsPage integrations smoke tests", () => {
     }));
     render(<SettingsPage section="ai" />);
 
-    const provider = within(await screen.findByRole("group", { name: "Codex CLI AI provider" }));
+    const provider = within(await screen.findByRole("row", { name: "Codex CLI" }));
     expect(provider.getByText("0.142.5")).toBeInTheDocument();
     expect(provider.queryByText("codex-cli 0.142.5")).not.toBeInTheDocument();
     fireEvent.click(provider.getByRole("button", { name: "Refresh Codex CLI configuration" }));
-    const secondRow = within(screen.getByRole("group", { name: "Claude Code CLI AI provider" }));
+    const secondRow = within(screen.getByRole("row", { name: "Claude Code CLI" }));
     const secondRefresh = secondRow.getByRole("button", { name: "Refresh Claude Code CLI configuration" });
     expect(secondRefresh).toBeEnabled();
     expect(secondRow.getByRole("button", { name: /Delete/ })).toBeEnabled();
@@ -769,7 +780,7 @@ describe("SettingsPage integrations smoke tests", () => {
     });
     render(<SettingsPage section="ai" />);
 
-    await screen.findByRole("group", { name: "Claude Code CLI AI provider" });
+    await screen.findByRole("row", { name: "Claude Code CLI" });
     expect(screen.getByRole("button", { name: "Add CLI provider" })).toBeEnabled();
     selectAiProvider("Claude Code CLI");
     expect(defaultAiSettings().queryByRole("combobox", { name: "Reasoning" })).not.toBeInTheDocument();
@@ -803,8 +814,8 @@ describe("SettingsPage integrations smoke tests", () => {
       }],
     });
     render(<SettingsPage section="ai" />);
-    const opencode = await screen.findByRole("group", { name: "OpenCode CLI AI provider" });
-    expect(screen.getByRole("group", { name: "Claude Code CLI AI provider" }).compareDocumentPosition(opencode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const opencode = await screen.findByRole("row", { name: "OpenCode CLI" });
+    expect(screen.getByRole("row", { name: "Claude Code CLI" }).compareDocumentPosition(opencode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     selectAiProvider("OpenCode CLI");
     await saveSection("Defaults");
     await waitFor(() => expect(saveAiActionSettingsMock).toHaveBeenCalledWith("default", expect.objectContaining({ provider: "open-code-cli", model: "example/sample-model" }), null));
@@ -817,7 +828,7 @@ describe("SettingsPage integrations smoke tests", () => {
     getAiSettingsMock.mockResolvedValue({ ...codexAiSettings, providers: [...codexAiSettings.providers, claude, { id: "open-code-cli", name: "OpenCode CLI", status: "not_found", available: false, models: [] }, hermes, pi] });
     render(<SettingsPage section="ai" mockMode />);
 
-    const provider = within(await screen.findByRole("group", { name: "Hermes CLI AI provider" }));
+    const provider = within(await screen.findByRole("row", { name: "Hermes CLI" }));
     expect(provider.getByText("Hermes CLI was not found on this computer")).toBeInTheDocument();
     expect(provider.getByText("CLI not found")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add CLI provider" })).toBeDisabled();
@@ -852,7 +863,7 @@ describe("SettingsPage integrations smoke tests", () => {
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
       await waitFor(() => expect(screen.queryByLabelText("Token")).not.toBeInTheDocument());
     }
-    expect(screen.getAllByRole("group", { name: "OpenAI-compatible API AI provider" })).toHaveLength(2);
+    expect(screen.getAllByRole("row", { name: "OpenAI-compatible API" })).toHaveLength(2);
     selectAiProviderGroup("CLI");
     expect(screen.getByText("No CLI providers added yet.")).toBeInTheDocument();
     selectAiProviderGroup("API");
@@ -927,7 +938,7 @@ describe("SettingsPage integrations smoke tests", () => {
     fireEvent.pointerDown(screen.getByRole("button", { name: "Add CLI provider" }), { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Pi CLI" }));
 
-    const pending = screen.getByRole("group", { name: "Pi CLI AI provider" });
+    const pending = screen.getByRole("row", { name: "Pi CLI" });
     expect(pending).toHaveAttribute("aria-busy", "true");
     expect(pending).toHaveAttribute("aria-disabled", "true");
     expect(within(pending).getByRole("status")).toHaveTextContent("Adding…");
@@ -939,7 +950,7 @@ describe("SettingsPage integrations smoke tests", () => {
 
     await act(async () => finishAdding(saved));
 
-    const connected = screen.getByRole("group", { name: "Pi CLI AI provider" });
+    const connected = screen.getByRole("row", { name: "Pi CLI" });
     expect(connected).not.toHaveAttribute("aria-busy");
     expect(within(connected).getByRole("button", { name: "Delete Pi CLI" })).toBeEnabled();
     expect(screen.queryByText("Adding…")).not.toBeInTheDocument();
@@ -955,7 +966,7 @@ describe("SettingsPage integrations smoke tests", () => {
       : { ...codexAiSettings.providers[0], id, name: id === "codex-cli" ? "Codex CLI" : "Hermes CLI", status: "not_found", available: false, models: [], message: "CLI was not found" });
     render(<SettingsPage section="ai" />);
 
-    await screen.findByRole("group", { name: "Codex CLI AI provider" });
+    await screen.findByRole("row", { name: "Codex CLI" });
     fireEvent.click(screen.getByRole("button", { name: "Delete Codex CLI" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deleteAiProviderMock).toHaveBeenCalledWith("codex-cli", undefined));

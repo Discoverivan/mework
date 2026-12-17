@@ -47,6 +47,7 @@ struct OpenAiCompatibleProviderConfig {
 
 #[derive(Debug, Clone)]
 pub struct OpenAiCompatibleRuntimeConfig {
+    pub instance_id: String,
     pub base_url: String,
     pub token: String,
     pub allow_insecure_tls: bool,
@@ -364,6 +365,8 @@ pub enum AiProviderStatus {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AiProviderDto {
+    #[serde(default = "default_max_concurrent_requests")]
+    pub max_concurrent_requests: u8,
     pub id: AiProviderId,
     #[serde(default)]
     pub instance_id: Option<String>,
@@ -437,6 +440,68 @@ fn default_mock_ai_settings(providers: &[AiProviderDto]) -> AiSettings {
         settings.model = provider.models[0].clone();
     }
     settings
+}
+
+pub(super) const fn default_max_concurrent_requests() -> u8 {
+    10
+}
+
+const CONCURRENCY_PREFIX: &str = "ai.concurrency.";
+
+pub(super) fn provider_key(provider: AiProviderId, instance: Option<&str>) -> String {
+    if provider == AiProviderId::OpenAiCompatible {
+        format!(
+            "{CONCURRENCY_PREFIX}openai-compatible.{}",
+            instance.unwrap_or("legacy")
+        )
+    } else {
+        let id = serde_json::to_value(provider).expect("Provider IDs are serializable");
+        format!(
+            "{CONCURRENCY_PREFIX}{}",
+            id.as_str().expect("Provider ID is a string")
+        )
+    }
+}
+
+pub(super) fn provider_limit(provider: AiProviderId, instance: Option<&str>) -> u8 {
+    super::ai_request_queue::limit(&provider_key(provider, instance))
+}
+
+pub(crate) async fn initialize_request_queue(pool: &SqlitePool) -> Result<(), String> {
+    let limits: Vec<(String, String)> =
+        sqlx::query_as("SELECT key, value_json FROM settings WHERE key LIKE ?")
+            .bind(format!("{CONCURRENCY_PREFIX}%"))
+            .fetch_all(pool)
+            .await
+            .map_err(|_| "Failed to load provider limits".to_owned())?;
+    for (key, raw) in limits {
+        if let Ok(limit) = raw.parse::<u8>() {
+            super::ai_request_queue::set_limit(&key, limit);
+        }
+    }
+    Ok(())
+}
+
+pub async fn save_provider_concurrency(
+    pool: &SqlitePool,
+    provider: AiProviderId,
+    instance: Option<&str>,
+    limit: u8,
+) -> Result<(), String> {
+    if !(1..=16).contains(&limit) {
+        return Err("AI concurrent request limit must be between 1 and 16".to_owned());
+    }
+    if provider == AiProviderId::OpenAiCompatible {
+        provider_display_name(pool, provider, instance).await?;
+    } else if instance.is_some() {
+        return Err("Unexpected CLI provider instance".to_owned());
+    }
+    let key = provider_key(provider, instance);
+    repositories::upsert_setting(pool, &key, &limit.to_string(), 1)
+        .await
+        .map_err(|_| "Failed to save provider limit".to_owned())?;
+    super::ai_request_queue::set_limit(&key, limit);
+    Ok(())
 }
 
 pub async fn load(pool: &SqlitePool) -> Result<AiSettings, String> {
@@ -1013,6 +1078,12 @@ pub async fn delete_provider(
         .begin()
         .await
         .map_err(|_| "failed to delete AI provider".to_owned())?;
+    let key = provider_key(provider, instance_id.as_deref());
+    sqlx::query("DELETE FROM settings WHERE key = ?")
+        .bind(&key)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| "failed to delete AI provider limit".to_owned())?;
     if provider == AiProviderId::OpenAiCompatible {
         let id = instance_id.ok_or_else(|| "AI provider ID is required".to_owned())?;
         let configs = configs.as_ref().expect("OpenAI configurations were loaded");
@@ -1080,6 +1151,7 @@ pub async fn delete_provider(
     tx.commit()
         .await
         .map_err(|_| "failed to delete AI provider".to_owned())?;
+    super::ai_request_queue::set_limit(&key, default_max_concurrent_requests());
     dto(pool).await
 }
 
@@ -1585,6 +1657,7 @@ pub async fn openai_compatible_runtime_config(
             "OpenAI-compatible API token is unavailable in the operating system keyring".to_owned()
         })?;
     Ok(OpenAiCompatibleRuntimeConfig {
+        instance_id: config.id,
         base_url,
         token,
         allow_insecure_tls: config.allow_insecure_tls,
@@ -1651,6 +1724,7 @@ fn openai_provider(
     AiProviderDto {
         id: AiProviderId::OpenAiCompatible,
         instance_id: Some(config.id.clone()),
+        max_concurrent_requests: provider_limit(AiProviderId::OpenAiCompatible, Some(&config.id)),
         name: if config.alias.is_empty() {
             "OpenAI-compatible API"
         } else {
@@ -1996,7 +2070,11 @@ pub async fn request_openai_structured_response(
     payload["response_format"] = serde_json::json!({"type": "json_object"});
     let queue_key = super::ai_request_queue::http_key(&runtime.base_url, &runtime.token);
     for attempt in 0..2 {
-        let _permit = super::ai_request_queue::acquire(&queue_key).await?;
+        let _permit = super::ai_request_queue::acquire(
+            &provider_key(AiProviderId::OpenAiCompatible, Some(&runtime.instance_id)),
+            &queue_key,
+        )
+        .await?;
         log_openai_chat_request(
             operation,
             &runtime.base_url,
@@ -2180,6 +2258,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"choices":[{"message":{"content":"{\"summary\":\"Example task\"}"}}]})))
             .expect(1).mount(&server).await;
         let runtime = super::OpenAiCompatibleRuntimeConfig {
+            instance_id: uuid::Uuid::now_v7().to_string(),
             base_url: format!("{}/v1", server.uri()),
             token: String::new(),
             allow_insecure_tls: false,
@@ -2348,6 +2427,7 @@ mod tests {
         let providers = vec![AiProviderDto {
             id: AiProviderId::PiCli,
             instance_id: None,
+            max_concurrent_requests: super::default_max_concurrent_requests(),
             name: "Pi CLI".to_owned(),
             status: AiProviderStatus::Connected,
             available: true,
@@ -2366,6 +2446,7 @@ mod tests {
     fn mock_ai_defaults_to_codex_when_both_cli_providers_are_connected() {
         let connected = |id, name: &str, models: &[&str]| AiProviderDto {
             id,
+            max_concurrent_requests: super::default_max_concurrent_requests(),
             instance_id: None,
             name: name.to_owned(),
             status: AiProviderStatus::Connected,
@@ -2618,9 +2699,16 @@ mod tests {
         .await
         .unwrap();
 
-        let result = delete_provider(&pool, AiProviderId::CodexCli, None)
+        let provider = AiProviderId::CodexCli;
+        super::save_provider_concurrency(&pool, provider, None, 4)
             .await
             .unwrap();
+        super::super::ai_request_queue::set_limit(&super::provider_key(provider, None), 10);
+        super::initialize_request_queue(&pool).await.unwrap();
+        assert_eq!(super::provider_limit(provider, None), 4);
+
+        let result = delete_provider(&pool, provider, None).await.unwrap();
+        assert_eq!(super::provider_limit(provider, None), 10);
         assert!(result.providers.is_empty());
         assert_eq!(result.settings.provider, None);
         assert_eq!(load(&pool).await.unwrap().model, "");

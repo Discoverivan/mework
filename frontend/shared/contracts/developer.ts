@@ -197,6 +197,11 @@ export interface PullRequestReviewExecution {
 }
 
 export interface PullRequestReviewState {
+  arbitrationProgress?: {
+    stage: "reviewing" | "grouping" | "final";
+    completed: number;
+    total: number;
+  } | null;
   progress?: { phase: "queued" | "waiting_quota"; retryAt: number | null } | null;
   instructionsChanged?: boolean;
   runId: string;

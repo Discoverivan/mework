@@ -1150,6 +1150,7 @@ fn execute_draft_in_workspace_with_usage(
             settings.execution,
         );
     }
+    let _permit = super::ai_request_queue::admit_cli(settings)?;
     if settings.provider == Some(ai::AiProviderId::ClaudeCodeCli) {
         let (output, usage) =
             crate::application::ai_providers::cli::claude_code::run_structured_with_usage(
@@ -1852,6 +1853,7 @@ echo {"type":"turn.completed","usage":{"input_tokens":40,"cached_input_tokens":1
             .await;
 
         let runtime = OpenAiCompatibleRuntimeConfig {
+            instance_id: uuid::Uuid::now_v7().to_string(),
             base_url: format!("{}/v1", server.uri()),
             token: String::new(),
             allow_insecure_tls: false,

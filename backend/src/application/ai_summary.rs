@@ -145,6 +145,7 @@ fn generate_blocking(
         .map_err(|_| "AI summary prompt could not be prepared".to_owned())?;
 
     let result = (|| {
+        let _permit = super::ai_request_queue::admit_cli(settings)?;
         if settings.provider == Some(ai::AiProviderId::ClaudeCodeCli) {
             let (bytes, usage) =
                 crate::application::ai_providers::cli::claude_code::run_structured_with_usage(
@@ -278,6 +279,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"choices":[{"message":{"content":"{\"text\":\"Example summary\"}"}}]})))
             .expect(1).mount(&server).await;
         let runtime = crate::application::ai::OpenAiCompatibleRuntimeConfig {
+            instance_id: uuid::Uuid::now_v7().to_string(),
             base_url: format!("{}/v1", server.uri()),
             token: String::new(),
             allow_insecure_tls: false,

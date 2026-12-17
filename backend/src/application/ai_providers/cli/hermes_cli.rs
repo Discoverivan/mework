@@ -111,6 +111,10 @@ fn provider(
     AiProviderDto {
         id: AiProviderId::HermesCli,
         instance_id: None,
+        max_concurrent_requests: crate::application::ai::provider_limit(
+            AiProviderId::HermesCli,
+            None,
+        ),
         name: "Hermes CLI".to_owned(),
         status,
         available: status == AiProviderStatus::Connected,

@@ -294,6 +294,10 @@ fn provider(
     AiProviderDto {
         id: AiProviderId::OpenCodeCli,
         instance_id: None,
+        max_concurrent_requests: crate::application::ai::provider_limit(
+            AiProviderId::OpenCodeCli,
+            None,
+        ),
         name: "OpenCode CLI".to_owned(),
         status,
         available: status == AiProviderStatus::Connected,
@@ -511,8 +515,10 @@ fn run_in_workspace(
     capabilities(binary, &workspace)?;
     workspace.apply_output_limit(model, execution.opencode_max_output_tokens())?;
     let queue_key = crate::application::ai_request_queue::cli_key(model);
-    let _permit =
-        tauri::async_runtime::block_on(crate::application::ai_request_queue::acquire(&queue_key))?;
+    let _permit = tauri::async_runtime::block_on(crate::application::ai_request_queue::acquire(
+        &crate::application::ai::provider_key(AiProviderId::OpenCodeCli, None),
+        &queue_key,
+    ))?;
     let status_store =
         session_status_store(binary, &workspace).ok_or("ai_cli_session_status_unavailable")?;
     let original_config = workspace.config.clone();

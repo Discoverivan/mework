@@ -1,7 +1,7 @@
 //! Provider-scoped admission and cooldowns. Waiting never consumes a transport timeout.
 use std::{
-    cell::RefCell,
-    collections::HashMap,
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -9,11 +9,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Notify;
 
 use super::ai_usage_statistics::{self, AiTokenUsageCounts};
 
-const PARALLEL_REQUESTS: usize = 2;
 const DEFAULT_COOLDOWN_SECONDS: i64 = 60;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -74,18 +73,62 @@ pub(super) async fn account_usage(
     }
 }
 
-struct ProviderQueue {
-    permits: Arc<Semaphore>,
-    retry_at: Mutex<i64>,
-}
-impl ProviderQueue {
-    fn new() -> Self {
-        Self {
-            permits: Arc::new(Semaphore::new(PARALLEL_REQUESTS)),
-            retry_at: Mutex::new(0),
+thread_local! { static ARBITER: Cell<bool> = const { Cell::new(false) }; }
+
+pub(super) fn arbiter_priority() -> impl Drop {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ARBITER.set(self.0);
         }
     }
+    Restore(ARBITER.replace(true))
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Priority {
+    Arbiter,
+    Normal,
+}
+
+#[derive(Default)]
+struct Admission {
+    active: u8,
+    // Creation order breaks ties within each priority.
+    waiting: BTreeMap<(Priority, u64), String>,
+    limit: Option<u8>,
+}
+
+#[derive(Default)]
+struct ProviderQueue {
+    state: Mutex<Admission>,
+    changed: Notify,
+}
+
+pub(super) fn limit(key: &str) -> u8 {
+    queue(key)
+        .state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .limit
+        .unwrap_or_else(super::ai::default_max_concurrent_requests)
+}
+
+pub(super) fn set_limit(key: &str, limit: u8) {
+    let queue = queue(key);
+    queue.state.lock().unwrap_or_else(|e| e.into_inner()).limit = Some(limit.clamp(1, 16));
+    queue.changed.notify_waiters();
+}
+
+// Quotas belong to upstream accounts, while concurrency belongs to the provider row.
+static COOLDOWNS: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+fn cooldowns() -> std::sync::MutexGuard<'static, HashMap<String, i64>> {
+    COOLDOWNS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
 static QUEUES: OnceLock<Mutex<HashMap<String, Arc<ProviderQueue>>>> = OnceLock::new();
 type Waits = HashMap<String, HashMap<u64, Option<ReviewProgress>>>;
 static WAITS: OnceLock<Mutex<Waits>> = OnceLock::new();
@@ -97,7 +140,7 @@ fn queue(key: &str) -> Arc<ProviderQueue> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .entry(key.into())
-        .or_insert_with(|| Arc::new(ProviderQueue::new()))
+        .or_default()
         .clone()
 }
 pub(super) fn now_ms() -> i64 {
@@ -131,11 +174,8 @@ pub(super) fn admit_cli(settings: &super::ai::AiSettings) -> Result<Option<Permi
     match settings.provider {
         None | Some(AiProviderId::OpenCodeCli | AiProviderId::OpenAiCompatible) => Ok(None),
         Some(provider) => {
-            let key = format!(
-                "cli:{}",
-                serde_json::to_string(&provider).expect("Provider ID is serializable")
-            );
-            tauri::async_runtime::block_on(acquire(&key)).map(Some)
+            let key = super::ai::provider_key(provider, None);
+            tauri::async_runtime::block_on(acquire(&key, &key)).map(Some)
         }
     }
 }
@@ -197,8 +237,21 @@ pub(super) fn progress(run: &str) -> Option<ReviewProgress> {
 }
 
 pub(super) struct Permit {
-    _permit: OwnedSemaphorePermit,
-    _registration: Registration,
+    queue: Arc<ProviderQueue>,
+    ticket: (Priority, u64),
+    registration: Registration,
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        let mut state = self.queue.state.lock().unwrap_or_else(|e| e.into_inner());
+        // Dropping a pending acquire cancels its place in line.
+        if state.waiting.remove(&self.ticket).is_none() {
+            state.active -= 1;
+        }
+        drop(state);
+        self.queue.changed.notify_waiters();
+    }
 }
 async fn cancelled(cancellation: Option<Arc<super::ai_providers::cli::CliCancellation>>) {
     let Some(cancellation) = cancellation else {
@@ -209,65 +262,102 @@ async fn cancelled(cancellation: Option<Arc<super::ai_providers::cli::CliCancell
     }
 }
 
-pub(super) async fn acquire(key: &str) -> Result<Permit, String> {
+pub(super) async fn acquire(key: &str, account: &str) -> Result<Permit, String> {
     let queue = queue(key);
     let registration = Registration::new();
+    let priority = if ARBITER.get() {
+        Priority::Arbiter
+    } else {
+        Priority::Normal
+    };
+    let ticket = (priority, registration.id);
+    queue
+        .state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .waiting
+        .insert(ticket, account.to_owned());
+    let permit = Permit {
+        queue: queue.clone(),
+        ticket,
+        registration,
+    };
     let cancellation = super::ai_providers::cli::request_cancellation();
     loop {
-        let retry_at = *queue.retry_at.lock().unwrap_or_else(|e| e.into_inner());
-        if retry_at > now_ms() {
-            registration.set(Some(ReviewProgress {
-                phase: WaitPhase::WaitingQuota,
-                retry_at: Some(retry_at),
-            }));
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_millis((retry_at - now_ms()).max(1) as u64)) => {},
-                _ = cancelled(cancellation.clone()) => return Err("AI request cancelled".into()),
+        // Subscribe first so a release or limit increase cannot be missed.
+        let changed = queue.changed.notified();
+        let now = now_ms();
+        let retry_at = {
+            let mut state = queue.state.lock().unwrap_or_else(|e| e.into_inner());
+            let cooldowns = cooldowns();
+            let first_ready = state
+                .waiting
+                .iter()
+                .find(|(_, source)| cooldowns.get(*source).copied().unwrap_or_default() <= now);
+            if state.active
+                < state
+                    .limit
+                    .unwrap_or_else(super::ai::default_max_concurrent_requests)
+                && first_ready.is_some_and(|(first, _)| *first == ticket)
+            {
+                drop(cooldowns);
+                state.waiting.remove(&ticket);
+                state.active += 1;
+                drop(state);
+                permit.registration.set(None);
+                queue.changed.notify_waiters();
+                return Ok(permit);
             }
-            continue;
-        }
-        registration.set(Some(ReviewProgress {
-            phase: WaitPhase::Queued,
-            retry_at: None,
-        }));
-        let permit = tokio::select! {
-            permit = queue.permits.clone().acquire_owned() => permit.expect("Provider queue is never closed"),
-            _ = cancelled(cancellation.clone()) => return Err("AI request cancelled".into()),
+            cooldowns.get(account).copied().unwrap_or_default()
         };
-        if *queue.retry_at.lock().unwrap_or_else(|e| e.into_inner()) > now_ms() {
-            drop(permit);
-            continue;
+        let cooling = retry_at > now;
+        permit.registration.set(Some(ReviewProgress {
+            phase: if cooling {
+                WaitPhase::WaitingQuota
+            } else {
+                WaitPhase::Queued
+            },
+            retry_at: cooling.then_some(retry_at),
+        }));
+        tokio::select! {
+            _ = changed => {},
+            _ = tokio::time::sleep(Duration::from_millis(retry_at.saturating_sub(now).max(0) as u64)), if cooling => {},
+            _ = cancelled(cancellation.clone()) => return Err("AI request cancelled".into()),
         }
-        registration.set(None);
-        return Ok(Permit {
-            _permit: permit,
-            _registration: registration,
-        });
     }
 }
 
 pub(super) fn defer(key: &str, retry_at: Option<i64>) -> String {
-    let queue = queue(key);
-    let mut until = queue.retry_at.lock().unwrap_or_else(|e| e.into_inner());
-    *until = (*until)
+    let mut cooldowns = cooldowns();
+    let until = cooldowns
+        .get(key)
+        .copied()
+        .unwrap_or_default()
         .max(retry_at.unwrap_or_else(|| now_ms() + DEFAULT_COOLDOWN_SECONDS * 1000))
         .clamp(now_ms() + 1000, now_ms() + 24 * 60 * 60 * 1000);
+    cooldowns.insert(key.to_owned(), until);
+    drop(cooldowns);
+    for queue in QUEUES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+    {
+        queue.changed.notify_waiters();
+    }
     // Only application-owned codes and numeric timestamps cross the renderer boundary.
     super::logging::info(
         "ai.queue",
         "provider_cooldown",
-        serde_json::json!({"runId":run_id(),"retryAt":*until}),
+        serde_json::json!({"runId":run_id(),"retryAt":until}),
     );
-    format!("ai_provider_rate_limit:{}", *until)
+    format!("ai_provider_rate_limit:{}", until)
 }
 
 pub(super) fn limit_error(key: &str) -> String {
     format!(
         "ai_provider_rate_limit:{}",
-        *queue(key)
-            .retry_at
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        cooldowns().get(key).copied().unwrap_or_default()
     )
 }
 
@@ -286,17 +376,31 @@ mod tests {
     #[tokio::test]
     async fn queues_requests_per_account_and_observes_cooldown_before_admission() {
         let key = "example-queue";
-        let a = acquire(key).await.unwrap();
-        let b = acquire(key).await.unwrap();
-        let pending = tokio::spawn(async { acquire("example-queue").await.unwrap() });
+        set_limit(key, 2);
+        let a = acquire(key, key).await.unwrap();
+        let b = acquire(key, key).await.unwrap();
+        let pending =
+            tokio::spawn(async { acquire("example-queue", "example-queue").await.unwrap() });
         tokio::task::yield_now().await;
         assert!(!pending.is_finished());
-        let other = acquire("example-other-account").await.unwrap();
-        defer(key, Some(now_ms() + 25));
+        let arbiter = tokio::spawn(async {
+            let _priority = arbiter_priority();
+            acquire("example-queue", "example-queue").await.unwrap()
+        });
+        tokio::task::yield_now().await;
         drop(a);
+        let admitted = tokio::time::timeout(Duration::from_secs(2), arbiter)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!pending.is_finished());
+        defer(key, Some(now_ms() + 25));
+        set_limit(key, 3);
+        let other = acquire(key, "example-other-account").await.unwrap();
+        drop(admitted);
         drop(b);
         drop(other);
         let _admitted = pending.await.unwrap();
-        assert!(*queue(key).retry_at.lock().unwrap() <= now_ms());
+        assert!(cooldowns()[key] <= now_ms());
     }
 }

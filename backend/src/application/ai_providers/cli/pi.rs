@@ -193,6 +193,7 @@ fn provider(
     AiProviderDto {
         id: AiProviderId::PiCli,
         instance_id: None,
+        max_concurrent_requests: crate::application::ai::provider_limit(AiProviderId::PiCli, None),
         name: "Pi CLI".to_owned(),
         status,
         available: status == AiProviderStatus::Connected,
