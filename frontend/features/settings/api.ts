@@ -25,6 +25,7 @@ let aiSettingsRequest: Promise<AiSettingsPageData> | null = null;
 let aiSettingsCache: AiSettingsPageData | null = null;
 let aiSettingsSnapshot: AiSettingsPageData | null = null;
 let aiSettingsRequestRevision = 0;
+let lastMutationRevision = 0;
 let aiCliRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
 let integrationHealthRequest: Promise<IntegrationRedacted[]> | null = null;
 
@@ -62,9 +63,22 @@ function cacheStableAiSettings(value: AiSettingsPageData): AiSettingsPageData {
 }
 
 function cacheMutatedAiSettings(value: AiSettingsPageData): AiSettingsPageData {
-  aiSettingsRequestRevision += 1;
+  lastMutationRevision = ++aiSettingsRequestRevision;
   aiSettingsRequest = null;
   return cacheStableAiSettings(value);
+}
+
+// Other settings commands can return a provider list inspected before a row save finished.
+function cacheSettingsResponse(value: AiSettingsPageData): AiSettingsPageData {
+  const providers = value.providers.map((provider) => {
+    const current = aiSettingsSnapshot?.providers.find((row) =>
+      row.id === provider.id && row.instanceId === provider.instanceId);
+    if (current?.maxConcurrentRequests == null || current.maxConcurrentRequests === provider.maxConcurrentRequests) {
+      return provider;
+    }
+    return { ...provider, maxConcurrentRequests: current.maxConcurrentRequests };
+  });
+  return cacheMutatedAiSettings({ ...value, providers });
 }
 
 // The API owns the session cache; event consumers never repeat provider inspection.
@@ -86,8 +100,11 @@ export function getAiSettings(): Promise<AiSettingsPageData> {
 
   aiSettingsCache = null;
   const revision = ++aiSettingsRequestRevision;
-  const request = invoke<AiSettingsPageData>("ai_settings").then((value) =>
-    revision === aiSettingsRequestRevision ? cacheStableAiSettings(value) : value);
+  const request = invoke<AiSettingsPageData>("ai_settings").then((value) => {
+    // Callers can display or republish the result even when this read no longer owns the cache.
+    if (revision < lastMutationRevision && aiSettingsSnapshot) return aiSettingsSnapshot;
+    return revision === aiSettingsRequestRevision ? cacheStableAiSettings(value) : value;
+  });
   const sharedRequest = request.finally(() => {
     if (aiSettingsRequest === sharedRequest) aiSettingsRequest = null;
   });
@@ -105,6 +122,17 @@ export async function refreshAiProvider(provider: AiProvider): Promise<void> {
   const refreshed = await invoke<AiProvider>("ai_provider_refresh", {
     provider: provider.id, instanceId: provider.instanceId ?? null,
   });
+  updateCachedProvider(provider, () => refreshed);
+}
+
+export async function saveAiProviderConcurrency(provider: AiProvider, maxConcurrentRequests: number): Promise<void> {
+  await invoke<void>("save_ai_provider_concurrency", {
+    provider: provider.id, providerInstanceId: provider.instanceId ?? null, maxConcurrentRequests,
+  });
+  updateCachedProvider(provider, (current) => ({ ...current, maxConcurrentRequests }));
+}
+
+function updateCachedProvider(provider: AiProvider, update: (current: AiProvider) => AiProvider) {
   // Merge into the latest snapshot: another provider may have finished meanwhile.
   if (!aiSettingsSnapshot) return;
   const matches = (candidate: AiProvider) => candidate.id === provider.id
@@ -112,38 +140,38 @@ export async function refreshAiProvider(provider: AiProvider): Promise<void> {
   if (!aiSettingsSnapshot.providers.some(matches)) return;
   const updated = cacheMutatedAiSettings({
     ...aiSettingsSnapshot,
-    providers: aiSettingsSnapshot.providers.map((candidate) => matches(candidate) ? refreshed : candidate),
+    providers: aiSettingsSnapshot.providers.map((candidate) => matches(candidate) ? update(candidate) : candidate),
   });
   emitAppEvent(APP_EVENT.aiSettingsChanged, updated);
 }
 
 export const saveAiSettings = (settings: AiSettings) =>
-  invoke<AiSettingsPageData>("ai_settings_save", { settings }).then(cacheMutatedAiSettings);
+  invoke<AiSettingsPageData>("ai_settings_save", { settings }).then(cacheSettingsResponse);
 
 export const saveAiActionSettings = (scope: AiActionSettingsScope, settings: AiSettings, prompt: ActionPromptDraft | null) =>
   invoke<ActionSettingsSaveResult>("ai_action_settings_save", { request: { scope, settings, prompt } }).then((saved) => {
-    cacheMutatedAiSettings(saved.ai);
+    const ai = cacheSettingsResponse(saved.ai);
     if (saved.prompt) emitAppEvent(APP_EVENT.aiPromptSettingsChanged, saved.prompt);
     if (saved.arbiterPrompt) emitAppEvent(APP_EVENT.aiPromptSettingsChanged, saved.arbiterPrompt);
-    return saved;
+    return { ...saved, ai };
   });
 
 export const saveOpenAiCompatibleProvider = (input: OpenAiCompatibleProviderSaveInput) =>
-  invoke<AiSettingsPageData>("ai_openai_compatible_save", { request: input }).then(cacheMutatedAiSettings);
+  invoke<AiSettingsPageData>("ai_openai_compatible_save", { request: input }).then(cacheSettingsResponse);
 
 export const addVoiceProvider = (request: { kind: VoiceProvider["kind"]; baseUrl?: string; model?: string; apiKey?: string }) =>
-  invoke<AiSettingsPageData>("voice_provider_add", { request }).then(cacheMutatedAiSettings);
+  invoke<AiSettingsPageData>("voice_provider_add", { request }).then(cacheSettingsResponse);
 export const deleteVoiceProvider = (id: string) =>
-  invoke<AiSettingsPageData>("voice_provider_delete", { id }).then(cacheMutatedAiSettings);
+  invoke<AiSettingsPageData>("voice_provider_delete", { id }).then(cacheSettingsResponse);
 
 export const addAiCliProvider = (provider: AiCliProviderId) =>
-  invoke<AiSettingsPageData>("ai_provider_add", { provider }).then(cacheMutatedAiSettings);
+  invoke<AiSettingsPageData>("ai_provider_add", { provider }).then(cacheSettingsResponse);
 
 export const inspectAiCliProvider = (provider: AiCliProviderId) =>
   invoke<AiProvider>("ai_cli_candidate_inspect", { provider });
 
 export const deleteAiProvider = (provider: AiSettings["provider"], instanceId?: string | null) =>
-  invoke<AiSettingsPageData>("ai_provider_delete", { provider, instanceId: instanceId ?? null }).then(cacheMutatedAiSettings);
+  invoke<AiSettingsPageData>("ai_provider_delete", { provider, instanceId: instanceId ?? null }).then(cacheSettingsResponse);
 
 export const listIntegrations = () => invoke<IntegrationRedacted[]>("integration_list");
 

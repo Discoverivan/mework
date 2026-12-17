@@ -49,6 +49,22 @@ pub async fn agent_cli_diagnostics() -> Result<Vec<ai::AiCliCandidateDiagnostic>
 }
 
 #[tauri::command]
+pub async fn save_ai_provider_concurrency(
+    state: State<'_, SqlitePool>,
+    provider: ai::AiProviderId,
+    provider_instance_id: Option<String>,
+    max_concurrent_requests: u8,
+) -> Result<(), String> {
+    ai::save_provider_concurrency(
+        &state,
+        provider,
+        provider_instance_id.as_deref(),
+        max_concurrent_requests,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn ai_settings_save(
     state: State<'_, SqlitePool>,
     settings: AiSettings,

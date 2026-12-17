@@ -17,7 +17,10 @@ import { AiExecutionSettingsFields } from "./AiExecutionSettingsFields";
 import { AiModeSelect, AiOverrideEditor } from "./AiOverrideEditor";
 import { aiSectionChanged, copyAiSection, rebaseAiDraft } from "./action-settings-drafts";
 import { ReviewArbitrationSettings, ReviewModeControl } from "./ReviewArbitrationSettings";
-import { DEFAULT_REVIEW_ARBITRATION } from "@/shared/contracts/settings";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { InfoPopover } from "@/components/shared/InfoPopover";
+import { ManualNumberField } from "@/components/shared/ManualNumberField";
+import { DEFAULT_MAX_CONCURRENT_REQUESTS, DEFAULT_REVIEW_ARBITRATION } from "@/shared/contracts/settings";
 import { AiProviderSelectContent } from "./AiProviderSelectContent";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { CreateButton } from "@/components/shared/CreateButton";
@@ -66,6 +69,7 @@ import {
   getCachedAiSettings,
   listIntegrations,
   refreshAiProvider,
+  saveAiProviderConcurrency,
   refreshIntegrationHealth,
   saveAiActionSettings,
   saveIntegration,
@@ -348,6 +352,8 @@ export function SettingsPage({ section = "integrations", focusActivity, mockMode
   const [deletingAiProvider, setDeletingAiProvider] = useState<AiProvider | null>(null);
   const [aiDeleting, setAiDeleting] = useState(false);
   const [aiDeleteError, setAiDeleteError] = useState<string | null>(null);
+  const [concurrencyErrors, setConcurrencyErrors] = useState<Record<string, boolean>>({});
+  const { pendingKeys: savingLimits, run: runLimitSave } = useKeyedOperation<string>();
   const { pendingKeys: refreshingAiProviders, run: runAiProviderRefresh } = useKeyedOperation<string>();
   const [aiProviderRefreshError, setAiProviderRefreshError] = useState<string | null>(null);
   const [editingOpenAiId, setEditingOpenAiId] = useState<string | undefined>();
@@ -863,15 +869,15 @@ export function SettingsPage({ section = "integrations", focusActivity, mockMode
           else updateAiProfile(scope, next);
         }} /> : null}
       {scope === "default" || profile ? renderRetries(scope, false, true) : null}
-      {scope === "default" ? <div data-slot="control-group" className="flex basis-full flex-wrap items-end gap-y-4">
-        <div data-slot="control-field" className="grid basis-[calc(50%-0.5rem)] min-w-0 max-w-full gap-2.5">
+      {scope === "default" ? <div data-slot="control-group" className="flex basis-full flex-wrap items-start gap-y-4">
+        <div data-slot="control-field" className="grid min-w-0 max-w-full gap-2.5">
           <Label id="voice-provider-label">{t("settings.voice.select")}</Label>
           <Select value={aiDraft.voiceProviderInstanceId ?? "__none__"} onValueChange={(value) => updateAiSetting("voiceProviderInstanceId", value === "__none__" ? null : value)} disabled={aiLoading || aiSavingScopes.includes("default")}>
             <SelectTrigger id="voice-provider" aria-labelledby="voice-provider-label" className="h-9"><SelectValue /></SelectTrigger>
             <SelectContent><SelectItem value="__none__">{t("settings.voice.notSelected")}</SelectItem>{voiceProviders.map((provider) => <SelectItem key={provider.id} value={provider.id}>{provider.name}</SelectItem>)}</SelectContent>
           </Select>
         </div>
-        <div data-slot="control-field" data-menu-align="end" className="grid basis-[calc(50%-0.5rem)] min-w-0 max-w-full gap-2.5">
+        <div data-slot="control-field" data-menu-align="end" className="grid min-w-0 max-w-full gap-2.5">
           <Label id="microphone-label">{t("settings.microphone.label")}</Label>
           <Select value={aiDraft.microphoneDeviceId ?? "__default__"} onValueChange={(value) => updateAiSetting("microphoneDeviceId", value === "__default__" ? null : value)} disabled={aiLoading || aiSavingScopes.includes("default")}>
             <SelectTrigger id="microphone" aria-labelledby="microphone-label" aria-busy={microphoneLoading} className="h-9">
@@ -1109,6 +1115,19 @@ export function SettingsPage({ section = "integrations", focusActivity, mockMode
     } finally {
       setAiDeleting(false);
     }
+  }
+
+  async function saveConcurrency(candidate: AiProvider, limit: number) {
+    const key = candidate.instanceId ?? candidate.id;
+    await runLimitSave(key, async () => {
+      setConcurrencyErrors((current) => ({ ...current, [key]: false }));
+      if (limit === (candidate.maxConcurrentRequests ?? DEFAULT_MAX_CONCURRENT_REQUESTS)) return;
+      try {
+        await saveAiProviderConcurrency(candidate, limit);
+      } catch {
+        setConcurrencyErrors((current) => ({ ...current, [key]: true }));
+      }
+    });
   }
 
   async function handleRefreshAiProvider(candidate: AiProvider) {
@@ -1403,53 +1422,90 @@ export function SettingsPage({ section = "integrations", focusActivity, mockMode
                   ) : visibleAiProviders.length === 0 && !pendingCliProvider ? (
                     <p className="flex items-center py-3 text-sm text-muted-foreground">{t(selectedAiGroup === "cli" ? "settings.aiProviders.emptyCli" : "settings.aiProviders.emptyApi")}</p>
                   ) : (
-                    <div>
-                      {visibleAiProviders.map((candidate, index) => (
-                        <Fragment key={candidate.instanceId ?? candidate.id}>
-                          <div role="group" aria-label={`${candidate.name} AI provider`} className="flex min-h-14 min-w-0 flex-wrap items-center gap-3 py-3">
-                            <div className="min-w-0 flex-1">
+                    <Table aria-label={t("settings.aiProviders.aria")} className="text-[13px]">
+                      <TableHeader>
+                        <TableRow className="hover:bg-transparent">
+                          <TableHead scope="col" className="h-10 w-full min-w-32 px-1">{t("settings.aiProviders.provider")}</TableHead>
+                          <TableHead scope="col" className="h-10 px-2">
+                            <div className="flex items-center gap-1 whitespace-nowrap">
+                              {t("settings.ai.maxConcurrentRequests")}
+                              <InfoPopover label={t("settings.ai.concurrencyHelp")} title={t("settings.ai.maxConcurrentRequests")}>
+                                <p>{t("settings.ai.maxConcurrentRequestsDescription", { count: DEFAULT_MAX_CONCURRENT_REQUESTS })}</p>
+                              </InfoPopover>
+                            </div>
+                          </TableHead>
+                          <TableHead scope="col" className="h-10 px-2">{t("settings.aiProviders.status")}</TableHead>
+                          <TableHead scope="col" className="h-10 px-1">{t("settings.aiProviders.actions")}</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {visibleAiProviders.map((candidate) => {
+                          const key = candidate.instanceId ?? candidate.id;
+                          const fieldId = `ai-concurrency-${key}`;
+                          const busy = refreshingAiProviders.has(key) || savingLimits.has(key);
+                          return <TableRow key={key} aria-label={candidate.name} className="hover:bg-transparent">
+                            <TableCell className="max-w-0 px-1 py-2">
                               <p className="truncate text-[13.5px]">{candidate.name}</p>
                               {candidate.baseUrl || aiProviderVersion(candidate) || candidate.message ? (
                                 <Hint content={candidate.baseUrl ?? aiProviderMessage(candidate, t) ?? aiProviderVersion(candidate)}><p className="truncate text-xs text-muted-foreground">
                                   {candidate.baseUrl ?? aiProviderMessage(candidate, t) ?? aiProviderVersion(candidate)}
                                 </p></Hint>
                               ) : null}
-                            </div>
-                            <div data-action-size="normal" className="ml-auto flex shrink-0 items-center gap-1.5">
-                              <Hint content={aiProviderMessage(candidate, t)}><span className="mr-1 flex items-center gap-1.5 text-[13px] text-muted-foreground [&_svg]:size-[18px]">
+                            </TableCell>
+                            <TableCell className="px-2 py-2">
+                              <div className="flex items-center gap-2" aria-busy={savingLimits.has(key)}>
+                                <Label id={`${fieldId}-label`} htmlFor={fieldId} alignment="inline" className="sr-only">
+                                  {t("settings.ai.maxConcurrentRequests")} ({candidate.name})
+                                </Label>
+                                <ManualNumberField id={fieldId} size="compact" minVisibleDigits={2} min={1} max={16} commitOnBlur
+                                  label={t("settings.ai.maxConcurrentRequests")} labelledBy={`${fieldId}-label`}
+                                  value={candidate.maxConcurrentRequests ?? DEFAULT_MAX_CONCURRENT_REQUESTS}
+                                  disabled={busy || deletingAiProvider?.instanceId === key || deletingAiProvider?.id === key || editingOpenAiId === key && openAiSaving}
+                                  errors={{ required: t("settings.ai.concurrencyRange"), number: t("settings.ai.concurrencyRange"), range: t("settings.ai.concurrencyRange") }}
+                                  onChange={(value) => void saveConcurrency(candidate, value)} />
+                                {savingLimits.has(key) ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+                              </div>
+                              {concurrencyErrors[key] ? <p role="alert" className="mt-1 max-w-40 text-xs text-destructive">{t("settings.ai.concurrencySaveError")}</p> : null}
+                            </TableCell>
+                            <TableCell className="px-2 py-2">
+                              <Hint content={aiProviderMessage(candidate, t)}><span className="flex items-center whitespace-nowrap gap-1.5 text-[13px] text-muted-foreground [&_svg]:size-[18px]">
                                 {aiStatusIcon(candidate.status)}
                                 {t(AI_STATUS_LABEL_KEYS[candidate.status])}
                               </span></Hint>
-                              <Button type="button" size="icon" variant="ghost" className="size-7 [&_svg]:!size-4" aria-label={t("settings.aiProviders.refreshLabel", { provider: candidate.name })} title={t("common.refresh")} onClick={() => void handleRefreshAiProvider(candidate)} disabled={refreshingAiProviders.has(candidate.instanceId ?? candidate.id) || openAiSaving || aiDeleting || aiSaving}>
-                                <RefreshCw className={cn(refreshingAiProviders.has(candidate.instanceId ?? candidate.id) && "animate-spin")} aria-hidden="true" />
-                              </Button>
-                              {candidate.id === "openai-compatible" ? (
-                                <Button type="button" size="icon" variant="ghost" actionTone="edit" className="size-7 [&_svg]:!size-4" aria-label={t("settings.aiProviders.editLabel", { provider: candidate.baseUrl ?? candidate.name })} title={t("common.edit")} onClick={() => openOpenAiCompatibleDialog(candidate)} disabled={refreshingAiProviders.has(candidate.instanceId ?? candidate.id) || openAiSaving || aiDeleting || aiSaving}>
-                                  <Pencil aria-hidden="true" />
+                            </TableCell>
+                            <TableCell className="px-1 py-2">
+                              <div data-action-size="normal" className="flex w-max items-center gap-1.5">
+                                <Button type="button" size="icon" variant="ghost" className="size-7 [&_svg]:!size-4" aria-label={t("settings.aiProviders.refreshLabel", { provider: candidate.name })} title={t("common.refresh")} onClick={() => void handleRefreshAiProvider(candidate)} disabled={busy || openAiSaving || aiDeleting || aiSaving}>
+                                  <RefreshCw className={cn(refreshingAiProviders.has(candidate.instanceId ?? candidate.id) && "animate-spin")} aria-hidden="true" />
                                 </Button>
-                              ) : null}
-                              <Button type="button" size="icon" variant="ghost" actionTone="delete" className="size-7 text-muted-foreground hover:bg-transparent hover:text-destructive [&_svg]:!size-4" aria-label={t("settings.aiProviders.deleteLabel", { provider: candidate.baseUrl ?? candidate.name })} title={t("common.delete")} onClick={() => { setAiDeleteError(null); setDeletingAiProvider(candidate); }} disabled={refreshingAiProviders.has(candidate.instanceId ?? candidate.id) || openAiSaving || aiDeleting || aiSaving}>
-                                <Trash2 aria-hidden="true" />
-                              </Button>
-                            </div>
-                          </div>
-                          {index < visibleAiProviders.length - 1 ? <Separator /> : null}
-                        </Fragment>
-                      ))}
-                    </div>
+                                {candidate.id === "openai-compatible" ? (
+                                  <Button type="button" size="icon" variant="ghost" actionTone="edit" className="size-7 [&_svg]:!size-4" aria-label={t("settings.aiProviders.editLabel", { provider: candidate.baseUrl ?? candidate.name })} title={t("common.edit")} onClick={() => openOpenAiCompatibleDialog(candidate)} disabled={busy || openAiSaving || aiDeleting || aiSaving}>
+                                    <Pencil aria-hidden="true" />
+                                  </Button>
+                                ) : null}
+                                <Button type="button" size="icon" variant="ghost" actionTone="delete" className="size-7 text-muted-foreground hover:bg-transparent hover:text-destructive [&_svg]:!size-4" aria-label={t("settings.aiProviders.deleteLabel", { provider: candidate.baseUrl ?? candidate.name })} title={t("common.delete")} onClick={() => { setAiDeleteError(null); setDeletingAiProvider(candidate); }} disabled={busy || openAiSaving || aiDeleting || aiSaving}>
+                                  <Trash2 aria-hidden="true" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>;
+                        })}
+                        {pendingCliProvider ? (
+                          <TableRow aria-label={pendingCliProvider.name} aria-busy="true" aria-disabled="true" className="text-muted-foreground hover:bg-transparent">
+                            <TableCell className="max-w-0 truncate px-1 py-2 text-[13.5px]">{pendingCliProvider.name}</TableCell>
+                            <TableCell />
+                            <TableCell className="px-2 py-2">
+                              <span role="status" className="flex items-center gap-1.5 whitespace-nowrap">
+                                <Loader2 className="size-[18px] animate-spin" aria-hidden="true" />
+                                {t("settings.aiProviders.adding")}
+                              </span>
+                            </TableCell>
+                            <TableCell />
+                          </TableRow>
+                        ) : null}
+                      </TableBody>
+                    </Table>
                   )}
-                  {pendingCliProvider ? (
-                    <>
-                      {visibleAiProviders.length > 0 ? <Separator /> : null}
-                      <div role="group" aria-label={`${pendingCliProvider.name} AI provider`} aria-busy="true" aria-disabled="true" className="flex min-h-14 min-w-0 flex-wrap items-center gap-3 py-3 text-muted-foreground">
-                        <p className="min-w-0 flex-1 truncate text-[13.5px]">{pendingCliProvider.name}</p>
-                        <span role="status" className="ml-auto flex shrink-0 items-center gap-1.5 text-[13px]">
-                          <Loader2 className="size-[18px] animate-spin" aria-hidden="true" />
-                          {t("settings.aiProviders.adding")}
-                        </span>
-                      </div>
-                    </>
-                  ) : null}
                   {aiProviderRefreshError ? <p role="alert" className="pb-3 text-sm text-destructive">{aiProviderRefreshError}</p> : null}
                   {cliAddError ? <p role="alert" className="pb-3 text-sm text-destructive">{cliAddError}</p> : null}
                   {voiceError ? <p role="alert" className="pb-3 text-sm text-destructive">{voiceError}</p> : null}

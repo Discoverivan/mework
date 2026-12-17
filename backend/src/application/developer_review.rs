@@ -147,6 +147,15 @@ pub struct PullRequestReviewDto {
     pub instructions_changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<super::ai_request_queue::ReviewProgress>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub arbitration_progress: Option<super::review_arbitration::ArbitrationProgress>,
+}
+
+impl PullRequestReviewDto {
+    fn refresh_progress(&mut self) {
+        self.progress = super::ai_request_queue::progress(&self.run_id);
+        self.arbitration_progress = super::review_arbitration::progress(&self.run_id);
+    }
 }
 
 async fn review_execution(
@@ -392,7 +401,7 @@ pub async fn get_review_states(
                 request.author_account_name.as_deref(),
             );
             mark_instructions_changed(&mut record, &effective, &arbiter_instructions);
-            record.progress = super::ai_request_queue::progress(&record.run_id);
+            record.refresh_progress();
             results.insert(key, record);
         }
     }
@@ -460,7 +469,7 @@ pub async fn attach_review_states(
                 pull_request.author_account_name.as_deref(),
             );
             mark_instructions_changed(&mut review, &effective, &arbiter_instructions);
-            review.progress = super::ai_request_queue::progress(&review.run_id);
+            review.refresh_progress();
             pull_request.review = Some(review);
         }
     }
@@ -603,6 +612,8 @@ pub async fn start_review_with_diff<R: Runtime>(
                 .map_err(|_| "review state lock is poisoned".to_owned())?
                 .contains(&existing.run_id);
             if active {
+                let mut existing = existing;
+                existing.refresh_progress();
                 return Ok(existing);
             }
             let mut interrupted = existing;
@@ -624,6 +635,7 @@ pub async fn start_review_with_diff<R: Runtime>(
         execution,
         instructions_changed: false,
         progress: None,
+        arbitration_progress: None,
     };
     state.reviews.insert(key.clone(), run.clone());
     super::review_comment_discussions::capture_context(pool, &run.run_id, &request, &diff).await?;
@@ -1070,6 +1082,7 @@ fn migrate_legacy_state(raw: &str) -> Option<PersistedReviewState> {
                     execution: None,
                     instructions_changed: false,
                     progress: None,
+                    arbitration_progress: None,
                 },
             )
         })
@@ -2653,6 +2666,7 @@ mod tests {
             ResponseTemplate::new(200).set_body_json(serde_json::json!({"choices":[{"finish_reason":"stop","message":{"content":text}}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}))
         }).expect(3).mount(&server).await;
         let runtime = crate::application::ai::OpenAiCompatibleRuntimeConfig {
+            instance_id: uuid::Uuid::now_v7().to_string(),
             base_url: format!("{}/v1", server.uri()),
             token: String::new(),
             allow_insecure_tls: false,
@@ -2767,6 +2781,7 @@ mod tests {
             execution: super::review_execution(&pool, &settings).await.unwrap(),
             instructions_changed: false,
             progress: None,
+            arbitration_progress: None,
         };
         let expected_result = review.result.clone();
         let key = pull_request_review_key("example", "DEMO", "sample", "7");
@@ -2933,6 +2948,7 @@ mod tests {
             .mount(&server)
             .await;
         let runtime = crate::application::ai::OpenAiCompatibleRuntimeConfig {
+            instance_id: uuid::Uuid::now_v7().to_string(),
             base_url: format!("{}/v1", server.uri()),
             token: uuid::Uuid::now_v7().to_string(),
             allow_insecure_tls: false,
@@ -2995,6 +3011,7 @@ mod tests {
             .mount(&server)
             .await;
         let runtime = crate::application::ai::OpenAiCompatibleRuntimeConfig {
+            instance_id: uuid::Uuid::now_v7().to_string(),
             base_url: format!("{}/v1", server.uri()),
             token: String::new(),
             allow_insecure_tls: false,
@@ -3065,6 +3082,7 @@ mod tests {
             .await;
 
         let runtime = crate::application::ai::OpenAiCompatibleRuntimeConfig {
+            instance_id: uuid::Uuid::now_v7().to_string(),
             base_url: format!("{}/v1", server.uri()),
             token: String::new(),
             allow_insecure_tls: false,

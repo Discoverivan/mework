@@ -897,10 +897,15 @@ describe("MyPullRequestsPage", () => {
       pullRequestId: pullRequests[0].pullRequestId,
     })));
     expect(screen.getByRole("button", { name: "AI review…" }).querySelector("svg.lucide-sparkles")).not.toHaveClass("text-primary");
-    expect(screen.getByText("AI review in progress")).toHaveAttribute("role", "status");
+    expect(screen.getByText("AI review in progress").closest('[role="status"]')).toBeInTheDocument();
     expect(screen.queryByText("AI review error")).not.toBeInTheDocument();
-    resolveReview({ ...runningReview, progress: { phase: "waiting_quota", retryAt: Date.UTC(2026, 0, 2, 12) } });
-    expect(await screen.findByText(/^Waiting for provider \u00b7 retry after/)).toHaveAttribute("role", "status");
+    resolveReview({
+      ...runningReview,
+      arbitrationProgress: { stage: "final", completed: 3, total: 3 },
+      progress: { phase: "waiting_quota", retryAt: Date.UTC(2026, 0, 2, 12) },
+    });
+    const progress = (await screen.findByText(/^Waiting for provider \u00b7 retry after/)).closest('[role="status"]');
+    expect(progress).toHaveTextContent("Reviewers 3/3");
   });
 
   it("excludes a repository from the PR actions menu", async () => {
