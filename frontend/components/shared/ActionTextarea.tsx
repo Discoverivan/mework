@@ -1,76 +1,105 @@
 import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { aiSubmitKeys, aiSubmitShortcut, handleAiSubmit } from "@/lib/ai-submit";
 import { directPointerHover } from "@/lib/direct-pointer-hover";
 import { cn } from "@/lib/utils";
 
-type Props = Omit<ComponentProps<typeof Textarea>, "value" | "className"> & {
+const needsGridSizing = typeof CSS === "undefined" || !CSS.supports?.("field-sizing", "content");
+
+type Props = Omit<ComponentProps<typeof Textarea>, "value" | "onKeyDown"> & {
   value: string;
-  action: ReactNode;
-  className?: string;
+  action: {
+    label: string;
+    icon: ReactNode;
+    iconOnly?: boolean;
+    disabled: boolean;
+    onClick: () => void;
+  };
 };
 
-// Measure rendered lines at full width, then move the action below any text
-// that would otherwise run underneath it.
 export function ActionTextarea({ action, className, value, ...props }: Props) {
+  const disabled = props.disabled || action.disabled || !value.trim();
+
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const actionRef = useRef<HTMLDivElement>(null);
+  const mirrorRef = useRef<HTMLDivElement>(null);
+
   useLayoutEffect(() => {
     const field = fieldRef.current;
-    const actionElement = actionRef.current;
-    if (!field || !actionElement) return;
-    const mirror = document.createElement("div");
-    mirror.setAttribute("aria-hidden", "true");
-    mirror.style.cssText = "position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word;box-sizing:border-box;";
-    document.body.append(mirror);
+    const button = actionRef.current;
+    const mirror = mirrorRef.current;
+    if (!field || !button || !mirror) return;
+
+    // A textarea exposes no line boxes. Older WebViews also use this layer
+    // to size the shared grid row, so leave its contents in place there.
     const measure = () => {
-      if (!field.clientWidth) return;
-      const style = getComputedStyle(field);
-      for (const property of ["font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "word-spacing", "tab-size", "padding-top", "padding-bottom", "padding-left", "padding-right"]) {
-        mirror.style.setProperty(property, style.getPropertyValue(property));
-      }
-      mirror.style.width = `${field.clientWidth}px`;
-      const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
-      const actionTopInset = 4;
-      const gap = 4;
-      const paddingHeight = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-      const initialHeight = Math.max(lineHeight, actionElement.offsetHeight) + paddingHeight;
-      const actionLeft = field.clientWidth - actionElement.offsetWidth - actionTopInset;
-      field.parentElement?.style.setProperty("--textarea-action-width", `${actionElement.offsetWidth}px`);
-      const heightForText = (text: string) => {
-        mirror.textContent = text + "\u200b";
+      field.parentElement?.style.setProperty("--action-width", `${button.offsetWidth}px`);
+      let overlaps = false;
+      if (value && field.clientWidth) {
+        if (!needsGridSizing) {
+          mirror.style.width = `${field.clientWidth}px`;
+          mirror.textContent = value.endsWith("\n") ? value + "\u200b" : value;
+        }
+        mirror.scrollTop = field.scrollTop;
+        mirror.scrollLeft = field.scrollLeft;
         const range = document.createRange();
         range.selectNodeContents(mirror);
-        const lines = Array.from(range.getClientRects());
-        const bounds = mirror.getBoundingClientRect();
-        const height = Math.max(parseFloat(style.minHeight) || 0, mirror.offsetHeight, initialHeight);
-        const required = Math.max(height, ...lines
-          .filter(line => line.right - bounds.left + gap > actionLeft)
-          .map(line => line.bottom - bounds.top + gap + actionElement.offsetHeight + actionTopInset));
-        // Round to text lines so growth also happens before a soft wrap or Enter.
-        return height + Math.max(0, Math.ceil((required - height) / lineHeight)) * lineHeight;
-      };
-      field.style.height = `${heightForText(value)}px`;
+        // Only the icon is painted inside the larger transparent hit target.
+        const target = action.iconOnly ? button.querySelector("svg") ?? button : button;
+        const bounds = target.getBoundingClientRect();
+        overlaps = Array.from(range.getClientRects()).some(line =>
+          line.width > 0 && line.right > bounds.left && line.left < bounds.right &&
+          line.bottom > bounds.top && line.top < bounds.bottom
+        );
+        if (!needsGridSizing) mirror.textContent = "";
+      }
+      button.toggleAttribute("data-overlap", overlaps);
     };
     measure();
-    let resizeFrame = 0;
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
-      cancelAnimationFrame(resizeFrame);
-      resizeFrame = requestAnimationFrame(measure);
-    });
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
     observer?.observe(field);
-    observer?.observe(actionElement);
+    observer?.observe(button);
+    field.addEventListener("scroll", measure);
     document.fonts?.addEventListener("loadingdone", measure);
     return () => {
       observer?.disconnect();
-      cancelAnimationFrame(resizeFrame);
+      field.removeEventListener("scroll", measure);
       document.fonts?.removeEventListener("loadingdone", measure);
-      mirror.remove();
     };
-  }, [value, props.placeholder]);
+  }, [value, action.iconOnly]);
 
-  return <div data-slot="textarea-composer" className={cn("relative rounded-md border border-input bg-card", className)} {...directPointerHover<HTMLDivElement>({})}>
-    <Textarea {...props} ref={fieldRef} value={value} rows={1} className="block min-h-10 min-w-0 resize-none overflow-hidden rounded-none border-0! bg-transparent py-1 text-sm leading-8 placeholder:text-transparent" />
-    {!value && props.placeholder ? <span aria-hidden="true" className="pointer-events-none absolute left-3 right-[calc(var(--textarea-action-width,160px)+12px)] top-1 truncate text-sm leading-8 text-muted-foreground">{props.placeholder}</span> : null}
-    <div ref={actionRef} data-slot="textarea-action" className="absolute bottom-1 right-1 flex max-w-[calc(100%-8px)]">{action}</div>
+  const textLayout = cn("px-3 py-2.5 text-sm leading-5 whitespace-pre-wrap [overflow-wrap:break-word]",
+    needsGridSizing && "col-start-1 row-start-1 min-w-0 self-stretch",
+    !value && props.placeholder && "pr-[calc(var(--action-width)+12px)]");
+  return <div data-slot="textarea-composer" className={cn("relative rounded-md border border-input bg-card", needsGridSizing && "grid grid-cols-1", className)} {...directPointerHover<HTMLDivElement>({})}>
+    <Textarea
+      {...props}
+      ref={fieldRef}
+      value={value}
+      rows={1}
+      className={cn(textLayout, !needsGridSizing && "[field-sizing:content]", "block min-h-10 min-w-0 resize-none rounded-none border-0! bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0")}
+      onKeyDown={event => handleAiSubmit(event, disabled, action.onClick)}
+    />
+    <div ref={mirrorRef} aria-hidden="true" className={cn(textLayout, "invisible pointer-events-none overflow-hidden", !needsGridSizing && "absolute inset-0")}>
+      {needsGridSizing ? (value || props.placeholder || "") + "\u200b" : null}
+    </div>
+    <div ref={actionRef} data-slot="textarea-action" className="absolute bottom-1 right-1 flex transition-opacity data-[overlap]:opacity-20 hover:opacity-100! has-[:focus-visible]:opacity-100!">
+      <Button
+        type="button"
+        size={action.iconOnly ? "icon" : "sm"}
+        variant={action.iconOnly ? "ghost" : "outline"}
+        className={action.iconOnly ? "size-8 border-0! bg-transparent!" : undefined}
+        actionTone="neutral"
+        aria-label={action.label}
+        aria-keyshortcuts={aiSubmitKeys}
+        title={`${action.label} (${aiSubmitShortcut})`}
+        disabled={disabled}
+        onClick={action.onClick}
+      >
+        {action.icon}
+        {!action.iconOnly && action.label}
+      </Button>
+    </div>
   </div>;
 }

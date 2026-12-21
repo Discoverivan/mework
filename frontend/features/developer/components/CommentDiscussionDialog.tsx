@@ -115,9 +115,13 @@ export function CommentDiscussionDialog({ comment, pullRequestUrl, onOpenLocatio
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="comment-discussion-message">{t("pr.discuss.message")}</Label>
-          <ActionTextarea id="comment-discussion-message" maxLength={8000} value={message} onChange={event => setMessage(event.target.value)} placeholder={t("pr.discuss.placeholder")} action={
-            <Button size="sm" actionTone="neutral" disabled={pending || !message.trim() || (discussion?.turns.length ?? 0) >= 30} onClick={() => void send()}>{pending ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Send className="size-4" aria-hidden="true" />}{t(pending ? "pr.discuss.thinking" : "pr.discuss.send")}</Button>
-          } />
+          <ActionTextarea id="comment-discussion-message" maxLength={8000} value={message} onChange={event => setMessage(event.target.value)} placeholder={t("pr.discuss.placeholder")} action={{
+            label: t(pending ? "pr.discuss.thinking" : "pr.discuss.send"),
+            icon: pending ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Send aria-hidden="true" />,
+            iconOnly: true,
+            disabled: pending || (discussion?.turns.length ?? 0) >= 30,
+            onClick: () => void send(),
+          }} />
         </div>
         {!published && discussion?.decision === "dismissed" ? <div className="space-y-2 rounded-md border px-4 py-3 text-sm text-muted-foreground">
           <p className="font-medium">{t("pr.discuss.reason")}</p>

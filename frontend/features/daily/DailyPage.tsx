@@ -10,6 +10,7 @@ import { StatusToast } from "@/components/shared/StatusToast";
 import { useInfoPopoverAnchor } from "@/components/shared/use-info-popover-anchor";
 import { formatDisplayDate } from "@/lib/display-date";
 import { formatAiError } from "@/lib/ai-error";
+import { aiSubmitKeys, handleAiSubmit } from "@/lib/ai-submit";
 import { useI18n } from "@/i18n/context";
 import { AppLanguage } from "@/i18n/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -823,6 +824,9 @@ export function DailyPage() {
     }
   }
 
+  const generateSummaryDisabled = aiBusy || !aiSprintId || (aiPreset === "weekly" && (!aiDateRange?.from || !aiDateRange.to)) || (aiPreset === "custom" && !aiPrompt.trim());
+  const generateSummary = () => void runAiSummary();
+
   async function runAiSummary(action: "generate" | "shorter" | "longer" | "regenerate" = "generate") {
     if (!selectedProjectId || !aiSprintId || (aiPreset === "custom" && !aiPrompt.trim())) return;
     setAiBusy(true);
@@ -1240,7 +1244,7 @@ export function DailyPage() {
                 ) : (
                   <Field>
                     <FieldLabel htmlFor="ai-summary-prompt">{t("daily.aiPrompt")}</FieldLabel>
-                    <Textarea id="ai-summary-prompt" rows={5} value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder={t("daily.aiPromptPlaceholder")} />
+                    <Textarea id="ai-summary-prompt" rows={5} onKeyDown={event => handleAiSubmit(event, generateSummaryDisabled, generateSummary)} value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder={t("daily.aiPromptPlaceholder")} />
                   </Field>
                 )}
               </>
@@ -1264,7 +1268,7 @@ export function DailyPage() {
                 <Copy data-icon="inline-start" aria-hidden="true" />{t("daily.copy")}
               </Button>
             ) : (
-              <Button type="button" className="bg-gradient-to-r from-chart-5 to-primary text-primary-foreground hover:brightness-110" disabled={aiBusy || !aiSprintId || (aiPreset === "weekly" && (!aiDateRange?.from || !aiDateRange.to)) || (aiPreset === "custom" && !aiPrompt.trim())} onClick={() => void runAiSummary()}>
+              <Button type="button" className="bg-gradient-to-r from-chart-5 to-primary text-primary-foreground hover:brightness-110" aria-keyshortcuts={aiPreset === "custom" ? aiSubmitKeys : undefined} disabled={generateSummaryDisabled} onClick={generateSummary}>
                 {aiBusy ? t("daily.aiGenerating") : <><span>{t("daily.aiGenerate")}</span><Sparkles data-icon="inline-end" aria-hidden="true" /></>}
               </Button>
             )}

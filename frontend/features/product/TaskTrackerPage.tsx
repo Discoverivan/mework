@@ -892,9 +892,12 @@ function CronActions({ expression, disabled, invalid, onApply }: { expression: s
             <Card>
               <CardHeader variant="section" className="py-2"><CardTitle id="cron-description-label" className="text-sm font-semibold leading-tight">{t("taskTracker.cron.description")}</CardTitle></CardHeader>
               <CardContent className="space-y-4 p-4">
-                <ActionTextarea id="cron-description" aria-labelledby="cron-description-label" className="bg-background" maxLength={4000} value={description} disabled={generating} placeholder={t("taskTracker.cron.descriptionPlaceholder")} onChange={(event) => { setDescription(event.target.value); setGenerated(undefined); setGenerationError(undefined); }} action={
-                  <Button type="button" variant="outline" size="sm" disabled={generating || !description.trim()} onClick={() => void generate()}><Sparkles aria-hidden="true" />{t(generating ? "taskTracker.cron.generating" : "taskTracker.cron.generate")}</Button>
-                } />
+                <ActionTextarea id="cron-description" aria-labelledby="cron-description-label" className="bg-background" maxLength={4000} value={description} disabled={generating} placeholder={t("taskTracker.cron.descriptionPlaceholder")} onChange={(event) => { setDescription(event.target.value); setGenerated(undefined); setGenerationError(undefined); }} action={{
+                  label: t(generating ? "taskTracker.cron.generating" : "taskTracker.cron.generate"),
+                  icon: <Sparkles aria-hidden="true" />,
+                  disabled: generating,
+                  onClick: () => void generate(),
+                }} />
                 {generated && !generated.expression ? <Alert variant="destructive" className="bg-background px-4 py-3"><AlertDescription><MarkdownContent className="text-destructive [&_p]:text-inherit">{generated.explanation}</MarkdownContent></AlertDescription></Alert> : null}
                 {generationError ? <Alert variant="destructive"><AlertDescription>{generationError}</AlertDescription></Alert> : null}
               </CardContent>

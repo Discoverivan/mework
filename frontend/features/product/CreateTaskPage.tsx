@@ -1,5 +1,6 @@
 import { PageToolbar } from "@/components/shared/PageToolbar";
 import { formatAiError } from "@/lib/ai-error";
+import { aiSubmitKeys, handleAiSubmit } from "@/lib/ai-submit";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { APP_EVENT, emitAppEvent, subscribeAppEvent } from "@/app/app-events";
 import { readUpdatedTeamMembers } from "../planning/team-members-state";
@@ -580,11 +581,12 @@ export function CreateTaskPage() {
     setDescriptionImproveErrorCardId(undefined);
   };
 
+  const improveDescriptionDisabled = !descriptionImproveContext.trim() || descriptionImproveInFlight;
   const improveDescription = async () => {
     const cardId = improvingDescriptionCardId;
     const card = cards.find((candidate) => candidate.id === cardId);
     const context = descriptionImproveContext.trim();
-    if (!card || !context || descriptionImproveInFlight) return;
+    if (!card || improveDescriptionDisabled) return;
 
     setDescriptionImproveInFlight(true);
     setDescriptionImprovingCardId(card.id);
@@ -1165,6 +1167,7 @@ export function CreateTaskPage() {
               id="description-improve-context"
               className="create-task-textarea create-task-textarea--dialog"
               value={descriptionImproveContext}
+              onKeyDown={event => handleAiSubmit(event, improveDescriptionDisabled, improveDescription)}
               placeholder={t("task.contextPlaceholder")}
               autoFocus
               onChange={(event) => setDescriptionImproveContext(event.target.value)}
@@ -1173,7 +1176,7 @@ export function CreateTaskPage() {
           </DialogBody>
           <DialogFooter className="create-task-dialog-footer">
             <Button data-dialog-cancel type="button" variant="outline" onClick={() => closeDescriptionImproveDialog()} disabled={descriptionImproveInFlight}>{t("settings.common.cancel")}</Button>
-            <Button type="button" onClick={() => void improveDescription()} disabled={!descriptionImproveContext.trim() || descriptionImproveInFlight}>
+            <Button type="button" aria-keyshortcuts={aiSubmitKeys} onClick={improveDescription} disabled={improveDescriptionDisabled}>
               <Sparkles aria-hidden="true" />
               {descriptionImproveInFlight ? t("task.improving") : t("task.improve")}
             </Button>

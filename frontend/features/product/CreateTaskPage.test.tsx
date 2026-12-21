@@ -350,8 +350,9 @@ describe("CreateTaskPage", () => {
     expect(await screen.findByLabelText("Description")).toHaveValue("Initial description");
     fireEvent.click(screen.getByRole("button", { name: "Improve with AI" }));
     expect(screen.getByRole("heading", { name: "Improve description with AI" })).toBeInTheDocument();
-    fireEvent.change(screen.getByPlaceholderText(/mention the affected API/), { target: { value: "Mention the audit actor and date filters." } });
-    fireEvent.click(screen.getByRole("button", { name: "Improve description" }));
+    const context = screen.getByPlaceholderText(/mention the affected API/);
+    fireEvent.change(context, { target: { value: "Mention the audit actor and date filters." } });
+    fireEvent.keyDown(context, { key: "Enter", ctrlKey: true });
 
     await waitFor(() => expect(screen.getByLabelText("Description")).toHaveValue("Improved description"));
     expect(screen.getByLabelText("Summary")).toHaveValue("Initial summary");
