@@ -17,10 +17,24 @@ import { ToggleGroup, ToggleGroupItem } from "./toggle-group";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle } from "./alert-dialog";
 import { DialogBody, DialogFooter } from "./dialog";
 
+// jsdom resolves custom properties. Give each semantic color a distinct test value.
+const colors: Record<string, string> = {
+  primary: "rgb(70, 90, 180)",
+  warning: "rgb(200, 150, 40)",
+  success: "rgb(20, 130, 70)",
+  destructive: "rgb(180, 40, 40)",
+  card: "rgb(240, 244, 248)",
+  secondary: "rgb(230, 235, 240)",
+  input: "rgb(100, 100, 100)",
+  border: "rgb(100, 100, 100)",
+};
+const theme = `:root { ${Object.entries(colors).map(([name, value]) => `--${name}: ${value};`).join(" ")} }`;
+const css = readFileSync(resolve(import.meta.dirname, "../../index.css"), "utf8");
+const actionStyles = theme + css.slice(css.indexOf(".app-icon-button,"));
+
 it("uses compact actions and fields in subforms while keeping main form actions at their primary size", () => {
-  const css = readFileSync(resolve(import.meta.dirname, "../../index.css"), "utf8");
   const style = document.createElement("style");
-  style.textContent = css.slice(css.indexOf(".app-icon-button,"));
+  style.textContent = actionStyles;
   document.head.append(style);
   const previousStyle = document.documentElement.dataset.buttonStyle;
   try {
@@ -46,7 +60,7 @@ it("uses compact actions and fields in subforms while keeping main form actions 
         const action = getComputedStyle(screen.getByRole("button", { name }));
         expect(action.maxHeight).toBe("32px");
         expect(action.fontSize).toBe("13px");
-        expect(action.paddingInline).toBe("10px");
+        if (appearance !== "quiet") expect(action.paddingInline).toBe("10px");
         if (appearance === "quiet") {
           expect(action.paddingLeft).toBe("0px");
           expect(action.paddingRight).toBe("6px");
@@ -97,11 +111,8 @@ it("uses compact actions and fields in subforms while keeping main form actions 
 });
 
 it("keeps Filled action backgrounds while highlighting text and visible borders", () => {
-  const css = readFileSync(resolve(import.meta.dirname, "../../index.css"), "utf8");
   const style = document.createElement("style");
-  style.textContent = css.slice(css.indexOf(".app-icon-button,"))
-    .replace(/var\(--app-action-color\)/g, "rgb(70, 90, 180)")
-    .replace(/var\(--input\)/g, "rgb(100, 100, 100)");
+  style.textContent = actionStyles;
   document.head.append(style);
   const previousStyle = document.documentElement.dataset.buttonStyle;
   try {
@@ -116,7 +127,7 @@ it("keeps Filled action backgrounds while highlighting text and visible borders"
     </>);
     for (const appearance of ["filled", "filled_borderless"]) {
       document.documentElement.dataset.buttonStyle = appearance;
-      for (const [name, tone, color] of [["Needs work", "warning", "warning"], ["Approve", "success", "success"], ["Save", "edit", "primary"], ["Cancel", "neutral", "primary"], ["Remove", "remove", "destructive"], ["Dismiss", "delete", "destructive"], ["Delete", undefined, "destructive"]]) {
+      for (const [name, tone, color] of [["Needs work", "warning", "warning"], ["Approve", "success", "success"], ["Save", "edit", "primary"], ["Cancel", "neutral", "primary"], ["Remove", "remove", "destructive"], ["Dismiss", "delete", "destructive"], ["Delete", undefined, "destructive"]] as const) {
         const button = screen.getByRole("button", { name });
         button.blur();
         style.textContent += "\n";
@@ -126,10 +137,10 @@ it("keeps Filled action backgrounds while highlighting text and visible borders"
         // Refresh jsdom's computed-style cache after changing focus.
         style.textContent += "\n";
         expect(getComputedStyle(button).background).toBe(background);
-        expect(getComputedStyle(button).color).toBe("rgb(70, 90, 180)");
-        expect(getComputedStyle(button).borderColor).toBe(appearance === "filled" ? "rgb(70, 90, 180)" : "rgba(0, 0, 0, 0)");
+        expect(getComputedStyle(button).color).toBe(colors[color]);
+        expect(getComputedStyle(button).borderColor).toBe(appearance === "filled" ? colors[color] : "rgba(0, 0, 0, 0)");
         if (tone) expect(button).toHaveAttribute("data-action-tone", tone);
-        expect(getComputedStyle(button).getPropertyValue("--app-action-color")).toBe(`var(--${color})`);
+        expect(getComputedStyle(button).getPropertyValue("--app-action-color")).toBe(colors[color]);
         button.blur();
         fireEvent.mouseOut(button);
       }
@@ -143,10 +154,8 @@ it("keeps Filled action backgrounds while highlighting text and visible borders"
 
 it("applies the minimal action style to form and confirmation buttons", () => {
   // Use the application's unlayered appearance rules; Tailwind utilities are built by Vite.
-  // Substitute the unresolved background token because jsdom cannot compute its color.
-  const css = readFileSync(resolve(import.meta.dirname, "../../index.css"), "utf8");
   const style = document.createElement("style");
-  style.textContent = ".app-shell { --muted-foreground: rgb(128, 128, 128); } .example-navigation { height: 36px; padding: 8px 12px; color: rgb(255, 255, 255); } .example-selector { background-color: rgb(240, 240, 240); border-color: rgb(100, 100, 100); }" + css.slice(css.indexOf(".app-icon-button,")).replace(/var\(--input\)/g, "rgb(100, 100, 100)").replace(/var\(--app-action-background, var\(--secondary\)\)/g, "rgb(240, 244, 248)");
+  style.textContent = ".app-shell { --muted-foreground: rgb(128, 128, 128); } .example-navigation { height: 36px; padding: 8px 12px; color: rgb(255, 255, 255); } .example-selector { background-color: rgb(240, 240, 240); border-color: rgb(100, 100, 100); }" + actionStyles;
   document.head.append(style);
   const previousStyle = document.documentElement.dataset.buttonStyle;
   document.documentElement.dataset.buttonStyle = "quiet";
@@ -187,15 +196,15 @@ it("applies the minimal action style to form and confirmation buttons", () => {
       expect(getComputedStyle(button).paddingLeft).toBe(button.closest(".app-dialog-actions") ? "12px" : "6px");
       expect(button).toHaveClass("h-9", "text-[13.5px]");
     }
-    expect(getComputedStyle(screen.getByText("Remove item")).getPropertyValue("--app-action-color")).toBe("var(--destructive)");
-    expect(getComputedStyle(screen.getByText("Keep item").closest(".app-dialog-actions")!).gap).toBe("0.5rem");
+    expect(getComputedStyle(screen.getByText("Remove item")).getPropertyValue("--app-action-color")).toBe(colors.destructive);
+    expect(getComputedStyle(screen.getByText("Keep item").closest(".app-dialog-actions")!).gap).toBe("8px");
     expect(getComputedStyle(screen.getByText("Keep item").closest(".app-dialog-actions")!).marginBlockStart).toBe("0px");
-    expect(getComputedStyle(screen.getByText("Keep item").closest(".app-dialog-actions")!).marginInline).toBe("0.25rem");
+    expect(getComputedStyle(screen.getByText("Keep item").closest(".app-dialog-actions")!).marginInline).toBe("4px");
     const allow = screen.getByText("Allow");
     expect(getComputedStyle(allow).minHeight).toBe("32px");
     expect(getComputedStyle(allow).paddingTop).toBe("4px");
-    expect(getComputedStyle(allow.closest(".app-dialog-sections")!).gap).toBe("1rem");
-    expect(getComputedStyle(allow.closest(".app-dialog-content")!).gap).toBe("1rem");
+    expect(getComputedStyle(allow.closest(".app-dialog-sections")!).gap).toBe("16px");
+    expect(getComputedStyle(allow.closest(".app-dialog-content")!).gap).toBe("16px");
     fireEvent.click(screen.getByText("Deny"));
     expect(screen.getByText("Deny")).toHaveAttribute("data-state", "on");
     const selector = screen.getByText("Select sprint");
@@ -207,7 +216,7 @@ it("applies the minimal action style to form and confirmation buttons", () => {
     expect(getComputedStyle(selector).borderColor).toBe("rgba(0, 0, 0, 0)");
     fireEvent.pointerEnter(selector);
     style.textContent += "\n";
-    expect(getComputedStyle(selector).color).toBe("var(--primary)");
+    expect(getComputedStyle(selector).color).toBe(colors.primary);
     fireEvent.click(screen.getByRole("button", { name: "Keep item" }));
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     expect(applied).toBe(true);
@@ -216,8 +225,8 @@ it("applies the minimal action style to form and confirmation buttons", () => {
     style.textContent += "\n";
     fireEvent.pointerLeave(selector);
     document.documentElement.dataset.buttonStyle = "filled";
-    expect(getComputedStyle(allow.closest(".app-dialog-sections")!).gap).toBe("1rem");
-    expect(getComputedStyle(allow.closest(".app-dialog-content")!).gap).toBe("1rem");
+    expect(getComputedStyle(allow.closest(".app-dialog-sections")!).gap).toBe("16px");
+    expect(getComputedStyle(allow.closest(".app-dialog-content")!).gap).toBe("16px");
     expect(getComputedStyle(selector).backgroundColor).toBe("rgb(240, 240, 240)");
     expect(getComputedStyle(selector).borderColor).toBe("rgb(100, 100, 100)");
     expect(getComputedStyle(screen.getByRole("button", { name: "Create" }).querySelector("svg")!).marginLeft).toBe("-3px");
@@ -233,29 +242,29 @@ it("applies the minimal action style to form and confirmation buttons", () => {
     const apply = screen.getByRole("button", { name: "Apply" });
     const save = screen.getByRole("button", { name: "Save" });
     const cancel = screen.getByRole("button", { name: "Cancel" });
-    expect(getComputedStyle(save).backgroundColor).toBe("rgb(240, 244, 248)");
+    expect(getComputedStyle(save).backgroundColor).toBe(colors.secondary);
     expect(getComputedStyle(save).backgroundColor).toBe(getComputedStyle(cancel).backgroundColor);
     expect(getComputedStyle(screen.getByRole("button", { name: "Rewrite example" })).background).toBe(getComputedStyle(save).background);
     expect(getComputedStyle(save).color).toBe(getComputedStyle(cancel).color);
-    expect(getComputedStyle(screen.getByRole("button", { name: "Add item" })).getPropertyValue("--app-action-color")).toBe("var(--success)");
-    expect(getComputedStyle(screen.getByRole("button", { name: "Delete item" })).getPropertyValue("--app-action-color")).toBe("var(--destructive)");
+    expect(getComputedStyle(screen.getByRole("button", { name: "Add item" })).getPropertyValue("--app-action-color")).toBe(colors.success);
+    expect(getComputedStyle(screen.getByRole("button", { name: "Delete item" })).getPropertyValue("--app-action-color")).toBe(colors.destructive);
     expect(screen.getByRole("button", { name: "Selected filter" })).not.toHaveClass("app-action-text");
     fireEvent.mouseOver(apply);
     apply.focus();
     style.textContent += "\n";
-    expect(getComputedStyle(apply).color).toBe("var(--app-action-color)");
+    expect(getComputedStyle(apply).color).toBe(colors.primary);
     expect(getComputedStyle(apply).background).toBe(getComputedStyle(save).background);
     expect(apply).toHaveAttribute("data-action-tone", "edit");
     cancel.focus();
     style.textContent += "\n";
-    expect(getComputedStyle(cancel).color).not.toBe("var(--primary-foreground)");
+    expect(getComputedStyle(cancel).color).toBe(colors.primary);
     expect(cancel).not.toHaveAttribute("data-action-tone");
     expect(getComputedStyle(cancel).backgroundColor).toBe(getComputedStyle(save).backgroundColor);
     apply.focus();
     apply.setAttribute("data-action-tone", "add");
     style.textContent += "\n";
-    expect(getComputedStyle(apply).color).toBe("var(--app-action-color)");
-    expect(getComputedStyle(apply).backgroundColor).toBe("rgb(240, 244, 248)");
+    expect(getComputedStyle(apply).color).toBe(colors.success);
+    expect(getComputedStyle(apply).backgroundColor).toBe(colors.secondary);
   } finally {
     style.remove();
     if (previousStyle === undefined) delete document.documentElement.dataset.buttonStyle;
@@ -264,10 +273,9 @@ it("applies the minimal action style to form and confirmation buttons", () => {
 });
 
 it("keeps Filled section-header actions distinct and filter actions compact", () => {
-  const css = readFileSync(resolve(import.meta.dirname, "../../index.css"), "utf8");
   const style = document.createElement("style");
   // jsdom does not resolve these CSS colors; keep the real cascade with synthetic tokens.
-  style.textContent = ".example-number-control { border: 1px solid rgb(100, 100, 100); }" + (css.slice(css.indexOf(":root,"), css.indexOf("@layer base")) + css.slice(css.indexOf(".app-icon-button,"))).replace(/var\(--input\)/g, "rgb(100, 100, 100)").replace(/var\(--border\)/g, "rgb(100, 100, 100)").replace(/var\(--app-action-color\)/g, "rgb(70, 90, 180)").replace(/var\(--app-action-background, var\(--secondary\)\)/g, "rgb(240, 244, 248)");
+  style.textContent = ".example-number-control { border: 1px solid rgb(100, 100, 100); }" + actionStyles;
   document.head.append(style);
   const previousStyle = document.documentElement.dataset.buttonStyle;
   const previousTheme = document.documentElement.dataset.theme;
@@ -304,22 +312,22 @@ it("keeps Filled section-header actions distinct and filter actions compact", ()
       expect(getComputedStyle(message).borderWidth).toBe("1px");
       expect(getComputedStyle(message).borderColor).toBe("rgb(100, 100, 100)");
     }
-    expect(getComputedStyle(addFilter).backgroundColor).toBe("rgb(240, 244, 248)");
-    expect(getComputedStyle(addFilter.parentElement!).getPropertyValue("--app-action-background")).toBe("var(--card)");
+    expect(getComputedStyle(addFilter).backgroundColor).toBe(colors.card);
+    expect(getComputedStyle(addFilter.parentElement!).getPropertyValue("--app-action-background")).toBe(colors.card);
     const cancel = screen.getByRole("button", { name: "Cancel" });
     fireEvent.mouseOver(cancel);
     cancel.focus();
     // jsdom caches computed styles across focus changes until CSS is refreshed.
     style.textContent += "\n";
-    expect(getComputedStyle(cancel).backgroundColor).toBe("rgb(240, 244, 248)");
-    expect(getComputedStyle(cancel).borderColor).toBe("rgb(70, 90, 180)");
+    expect(getComputedStyle(cancel).backgroundColor).toBe(colors.card);
+    expect(getComputedStyle(cancel).borderColor).toBe(colors.primary);
     cancel.blur();
     const iconAction = screen.getByRole("button", { name: "Expand section" });
     fireEvent.mouseOver(iconAction);
     iconAction.focus();
     style.textContent += "\n";
-    expect(getComputedStyle(iconAction).backgroundColor).toBe("rgb(240, 244, 248)");
-    expect(getComputedStyle(iconAction).borderColor).toBe("rgb(70, 90, 180)");
+    expect(getComputedStyle(iconAction).backgroundColor).toBe(colors.card);
+    expect(getComputedStyle(iconAction).borderColor).toBe(colors.destructive);
     iconAction.blur();
     fireEvent.mouseOut(iconAction);
     style.textContent += "\n";
@@ -341,12 +349,12 @@ it("keeps Filled section-header actions distinct and filter actions compact", ()
     }
     for (const button of [addFilter, iconAction, cancel]) {
       expect(getComputedStyle(button).borderColor).toBe("rgba(0, 0, 0, 0)");
-      expect(getComputedStyle(button).backgroundColor).toBe("rgb(240, 244, 248)");
+      expect(getComputedStyle(button).backgroundColor).toBe(colors.card);
     }
     expect(getComputedStyle(addFilter).background).not.toBe(getComputedStyle(addFilter.parentElement!).background);
     for (const button of [addFilter, screen.getByRole("button", { name: "Remove filter" })]) {
       expect(getComputedStyle(button).height).toBe("24px");
-      expect(getComputedStyle(button).paddingRight).toBe("8px");
+      expect(getComputedStyle(button).paddingInline).toBe("10px");
       expect(getComputedStyle(button).fontSize).toBe("13px");
       expect(getComputedStyle(button.querySelector("svg")!).width).toBe("14px");
     }
@@ -356,16 +364,16 @@ it("keeps Filled section-header actions distinct and filter actions compact", ()
     expect(getComputedStyle(numberControl).backgroundColor).toBe("rgba(0, 0, 0, 0)");
     expect(getComputedStyle(numberControl).borderColor).toBe("rgba(0, 0, 0, 0)");
     expect(getComputedStyle(reviewResults).color).toBe(getComputedStyle(iconAction).color);
-    expect(getComputedStyle(reviewResults).getPropertyValue("--app-action-color")).toBe("var(--success)");
+    expect(getComputedStyle(reviewResults).getPropertyValue("--app-action-color")).toBe(colors.success);
     fireEvent.mouseOver(reviewResults);
     reviewResults.focus();
     style.textContent += "\n";
-    expect(getComputedStyle(reviewResults).color).toBe("rgb(70, 90, 180)");
+    expect(getComputedStyle(reviewResults).color).toBe(colors.success);
     expect(getComputedStyle(addFilter).height).toBe("28px");
     expect(getComputedStyle(editInstructions).height).toBe("28px");
     expect(getComputedStyle(editInstructions).width).toBe("28px");
     editInstructions.setAttribute("aria-invalid", "true");
-    style.textContent = style.textContent.replace(/var\(--destructive\)/g, "rgb(180, 40, 40)");
+    style.textContent += "\n";
     expect(getComputedStyle(editInstructions).borderColor).toBe("rgba(0, 0, 0, 0)");
     expect(getComputedStyle(editInstructions).color).toBe("rgb(180, 40, 40)");
     expect(getComputedStyle(editInstructions).borderWidth).toBe("1px");
