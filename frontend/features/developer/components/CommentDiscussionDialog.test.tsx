@@ -74,7 +74,7 @@ it("discusses a finding, applies its revision, restores history, and publishes o
   expect(discussionLocation.querySelector("wbr")).toBeInTheDocument();
   fireEvent.change(within(dialog).getByLabelText("Question or additional context"), { target: { value: "The helper already checks the divisor." } });
   expect(sendMessage).toBeEnabled();
-  fireEvent.click(within(dialog).getByRole("button", { name: "Send to AI" }));
+  fireEvent.keyDown(messageField, { key: "Enter", ctrlKey: true });
   await within(dialog).findByText(revised);
   expect(within(dialog).getByRole("status")).toHaveTextContent("Decision not made");
   expect(within(dialog).getByRole("group", { name: "Your message" })).toHaveTextContent("The helper already checks the divisor.");
