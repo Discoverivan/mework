@@ -72,7 +72,7 @@ describe("StatisticsPage", () => {
     });
     await waitFor(() => {
       const tooltip = document.querySelector<HTMLElement>(".recharts-tooltip-wrapper");
-      expect(tooltip?.style.transition).toBe("transform 400ms ease");
+      expect(tooltip?.style.transition).toBe("transform 400ms");
     });
 
     fireEvent.click(screen.getByRole("combobox", { name: "Reporting period" }));

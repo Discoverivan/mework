@@ -322,8 +322,13 @@ describe("DailyPage data loading and actions", () => {
     expect(await screen.findByRole("group", { name: "Planned" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Closure" })).toHaveTextContent("200%");
     const chart = screen.getByRole("img", { name: "Current sprint scope by status: 6 SP done, 1 SP in progress, 0 SP to do. Planned scope is 3 of 7 SP." });
-    expect(chart.querySelector(".daily-scope-meter-segment:first-child")).toHaveStyle({ width: `${(6 / 7) * 100}%`, backgroundColor: "var(--success)" });
-    expect(chart.querySelector(".daily-scope-meter-segment:nth-child(2)")).toHaveStyle({ width: `${(1 / 7) * 100}%`, backgroundColor: "var(--chart-1)" });
+    const [done, inProgress] = chart.querySelectorAll<HTMLElement>(".daily-scope-meter-segment");
+    expect(done.style.width).toMatch(/%$/);
+    expect(parseFloat(done.style.width)).toBeCloseTo((6 / 7) * 100);
+    expect(done.style.backgroundColor).toBe("var(--success)");
+    expect(inProgress.style.width).toMatch(/%$/);
+    expect(parseFloat(inProgress.style.width)).toBeCloseTo((1 / 7) * 100);
+    expect(inProgress.style.backgroundColor).toBe("var(--chart-1)");
     expect(chart.querySelector(".daily-scope-meter-target")).toHaveStyle({ left: `${(3 / 7) * 100}%` });
     expect(screen.getByText("Done · 6 SP")).toBeInTheDocument();
     expect(chart.querySelector(".daily-scope-meter-axis")).toBeNull();
