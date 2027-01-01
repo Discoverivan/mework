@@ -979,7 +979,7 @@ describe("SettingsPage integrations smoke tests", () => {
     expect(unavailable.parentElement).toHaveAttribute("data-tooltip", "Codex CLI was not found on this computer.");
     expect(unavailable.compareDocumentPosition(available) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const retry = screen.getByRole("menuitem", { name: "Check again: Codex CLI" });
-    fireEvent.focus(retry);
+    fireEvent.pointerMove(retry, { pointerType: "mouse" });
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Check again: Codex CLI");
     codexAvailable = true;
     fireEvent.click(retry);
